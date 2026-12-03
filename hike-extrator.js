@@ -1,0 +1,395 @@
+/*
+ * Extrator do PDF da OS do Hike (Briefing Unificado).
+ *
+ * O PDF exportado pelo Hike é uma tabela de duas colunas (rótulo | valor).
+ * Quando é gerado pelo "Microsoft Print to PDF", o texto vira desenho e não
+ * há camada de texto; quando é salvo pelo Chrome, a camada de texto existe.
+ *
+ * Estratégia (igual para os dois casos):
+ *   1. renderiza cada página em canvas;
+ *   2. detecta as linhas horizontais e as bordas verticais da grade;
+ *   3. recorta cada célula;
+ *   4. lê o texto da célula pela camada de texto do PDF ou, sem ela, por OCR
+ *      (Tesseract.js, português) restrito ao retângulo da célula.
+ *
+ * Tudo roda no navegador: o PDF não é enviado a nenhum serviço.
+ *
+ * API: HikeExtrator.extrair(file, aoProgredir) -> { modo, paginas, linhas }
+ *      HikeExtrator.mapear(resultado)        -> { values, sources, comments, segment, copies, outrosCanais }
+ */
+(function (global) {
+  'use strict';
+
+  const CFG = Object.assign({
+    pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+    tesseract: {}, // opções extras para Tesseract.createWorker (workerPath, corePath, langPath)
+    escala: 200 / 72, // 200 dpi: bom equilíbrio entre precisão do OCR e tempo
+  }, global.JK_LIBS || {});
+
+  const TINTA = 245; // pixel mais escuro que isso conta como "tinta" (a grade do Hike é cinza-claro)
+
+  // ---------------------------------------------------------------- geometria
+
+  function tonsDeCinza(ctx, w, h) {
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const g = new Uint8Array(w * h);
+    for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = (d[p] * 299 + d[p + 1] * 587 + d[p + 2] * 114) / 1000;
+    return g;
+  }
+
+  // Linhas horizontais: maior sequência contínua de tinta >= 45% da largura.
+  function linhasHorizontais(g, w, h) {
+    const brutas = [];
+    for (let y = 0; y < h; y++) {
+      let run = 0, melhor = 0, ini = 0, melhorIni = 0;
+      const base = y * w;
+      for (let x = 0; x < w; x++) {
+        if (g[base + x] < TINTA) { if (!run) ini = x; run++; if (run > melhor) { melhor = run; melhorIni = ini; } } else run = 0;
+      }
+      if (melhor >= w * 0.45) brutas.push({ y, x0: melhorIni, x1: melhorIni + melhor - 1 });
+    }
+    const linhas = [];
+    for (const l of brutas) {
+      const ult = linhas[linhas.length - 1];
+      if (ult && l.y - ult.yFim <= 3) { ult.yFim = l.y; ult.x0 = Math.min(ult.x0, l.x0); ult.x1 = Math.max(ult.x1, l.x1); }
+      else linhas.push({ yIni: l.y, yFim: l.y, x0: l.x0, x1: l.x1 });
+    }
+    return linhas;
+  }
+
+  // Bordas verticais dentro de uma faixa: colunas com tinta em >= 90% da altura.
+  function bordasVerticais(g, w, y0, y1, x0, x1) {
+    const altura = y1 - y0;
+    if (altura < 4) return [];
+    const xs = [];
+    for (let x = Math.max(0, x0 - 4); x <= Math.min(w - 1, x1 + 4); x++) {
+      let tinta = 0;
+      for (let y = y0; y < y1; y++) if (g[y * w + x] < TINTA) tinta++;
+      if (tinta >= altura * 0.9) xs.push(x);
+    }
+    const bordas = [];
+    for (const x of xs) {
+      const ult = bordas[bordas.length - 1];
+      if (ult && x - ult.fim <= 3) ult.fim = x; else bordas.push({ ini: x, fim: x });
+    }
+    return bordas;
+  }
+
+  function temTinta(g, w, r) {
+    let n = 0;
+    for (let y = r.top; y < r.top + r.height; y++)
+      for (let x = r.left; x < r.left + r.width; x++) if (g[y * w + x] < 160 && ++n > 12) return true;
+    return false;
+  }
+
+  // Divide a página em linhas de tabela; cada linha tem 1 célula (bloco largo) ou 2+ (rótulo | valor).
+  function celulasDaPagina(g, w, h) {
+    const hs = linhasHorizontais(g, w, h);
+    const linhas = [];
+    for (let i = 0; i + 1 < hs.length; i++) {
+      const a = hs[i], b = hs[i + 1];
+      const y0 = a.yFim + 1, y1 = b.yIni;
+      if (y1 - y0 < 14) continue;
+      const x0 = Math.min(a.x0, b.x0), x1 = Math.max(a.x1, b.x1);
+      const vs = bordasVerticais(g, w, y0 + 2, y1 - 2, x0, x1);
+      // Sem borda à esquerda, a faixa é o espaço entre duas tabelas.
+      if (!vs.length || vs[0].ini > x0 + 8) continue;
+      // Quando a tabela passa da margem, a borda direita é cortada: usa a ponta da linha horizontal.
+      if (vs[vs.length - 1].fim < x1 - 8) vs.push({ ini: x1, fim: x1 });
+      const celulas = [];
+      for (let j = 0; j + 1 < vs.length; j++) {
+        const r = { left: vs[j].fim + 4, top: y0 + 3, width: vs[j + 1].ini - vs[j].fim - 8, height: y1 - y0 - 6 };
+        if (r.width > 6 && r.height > 6) celulas.push(r);
+      }
+      if (celulas.length) linhas.push({ y0, y1, celulas });
+    }
+    return linhas;
+  }
+
+  // ------------------------------------------------------------- leitura
+
+  async function itensDeTexto(page, vp) {
+    const tc = await page.getTextContent();
+    return tc.items.filter(it => it.str && it.str.trim()).map(it => {
+      const [x, y] = vp.convertToViewportPoint(it.transform[4], it.transform[5]);
+      return { x, y, s: it.str };
+    });
+  }
+
+  function textoDosItens(itens, r) {
+    const dentro = itens.filter(it => it.x >= r.left - 3 && it.x <= r.left + r.width && it.y >= r.top && it.y <= r.top + r.height + 6);
+    dentro.sort((a, b) => (Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x));
+    let out = '', yAnt = null;
+    for (const it of dentro) { out += (yAnt !== null && Math.abs(it.y - yAnt) > 4 ? '\n' : (out ? ' ' : '')) + it.s; yAnt = it.y; }
+    return out;
+  }
+
+  function limpar(t) { return String(t || '').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim(); }
+
+  async function extrair(file, aoProgredir) {
+    const avisar = aoProgredir || function () {};
+    if (!global.pdfjsLib) throw new Error('PDF.js não carregou. Verifique a conexão e tente novamente.');
+    global.pdfjsLib.GlobalWorkerOptions.workerSrc = CFG.pdfWorker;
+    const pdf = await global.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+
+    const paginas = [];
+    let comTexto = 0;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      avisar('Renderizando página ' + n + ' de ' + pdf.numPages + '…');
+      const page = await pdf.getPage(n);
+      const vp = page.getViewport({ scale: CFG.escala });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const g = tonsDeCinza(ctx, canvas.width, canvas.height);
+      const itens = await itensDeTexto(page, vp);
+      comTexto += itens.length;
+      paginas.push({ n, canvas, g, w: canvas.width, h: canvas.height, itens, linhas: celulasDaPagina(g, canvas.width, canvas.height) });
+    }
+
+    const modo = comTexto > 20 ? 'texto' : 'ocr';
+    let worker = null;
+    if (modo === 'ocr') {
+      if (!global.Tesseract) throw new Error('Tesseract.js não carregou.');
+      avisar('PDF sem camada de texto: preparando OCR em português (o primeiro uso baixa o modelo do idioma)…');
+      worker = await global.Tesseract.createWorker('por', 1, CFG.tesseract);
+      await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+    }
+
+    const total = paginas.reduce((a, p) => a + p.linhas.reduce((b, l) => b + l.celulas.length, 0), 0);
+    let feitas = 0;
+    const linhas = [];
+    try {
+      for (const p of paginas) {
+        for (const l of p.linhas) {
+          const textos = [];
+          for (const r of l.celulas) {
+            feitas++;
+            if (!temTinta(p.g, p.w, r)) { textos.push(''); continue; }
+            if (modo === 'texto') textos.push(limpar(textoDosItens(p.itens, r)));
+            else {
+              if (feitas % 5 === 0) avisar('Lendo células (OCR local): ' + Math.round(feitas / total * 100) + '%');
+              const res = await worker.recognize(p.canvas, { rectangle: r });
+              textos.push(limpar(res.data.text));
+            }
+          }
+          linhas.push({ pagina: p.n, textos });
+        }
+      }
+    } finally { if (worker) await worker.terminate(); }
+
+    return { modo, paginas: paginas.length, linhas };
+  }
+
+  // ------------------------------------------------------------- mapeamento
+
+  function norm(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function semEspaco(s) { return norm(s).replace(/ /g, ''); }
+
+  function bigramas(s) { const t = semEspaco(s), b = new Map(); for (let i = 0; i < t.length - 1; i++) { const k = t.slice(i, i + 2); b.set(k, (b.get(k) || 0) + 1); } return b; }
+  function semelhanca(a, b) {
+    const A = bigramas(a), B = bigramas(b); let inter = 0, na = 0, nb = 0;
+    A.forEach(v => { na += v; }); B.forEach(v => { nb += v; });
+    A.forEach((v, k) => { inter += Math.min(v, B.get(k) || 0); });
+    return na + nb ? 2 * inter / (na + nb) : 0;
+  }
+
+  // Rótulos exatamente como aparecem no Briefing Unificado do Hike.
+  const ROTULOS = {
+    number: ['Nr Jornada'],
+    created: ['Criado em'],
+    updatedAt: ['Atualizado em'],
+    stage: ['Etapa Atual Fluxo', 'Etapa Atual'],
+    statusLabel: ['Status'],
+    architecture: ['Arquitetura Martech'],
+    dbm: ['Responsável Segmento'],
+    squad: ['Squad Responsável Martech'],
+    developer: ['Especialista Responsável Martech (Desenvolvedor)'],
+    requester: ['Solicitante'],
+    title: ['Título Caso de Uso'],
+    description: ['Descrição do Caso de Uso'],
+    cost: ['Centro de Custo'],
+    directorate: ['Diretoria Responsável'],
+    strategy: ['Responsável pela Estratégia'],
+    strategyEmail: ['E-mail Responsável Estratégia'],
+    objective: ['Objetivo'],
+    objectiveDetail: ['Objetivo Detalhado'],
+    capNbp: ['Indicador de filtro CAP/NBP'],
+    lgpdObjective: ['Objetivo LGPD'],
+    lgpdData: ['Tipos de Dados que Serão Utilizados (LGPD)'],
+    lgpdBasis: ['Enquadramento (LGPD)'],
+    product: ['Produto Abordado'],
+    audience: ['Público Abordado'],
+    start: ['Data de Início Da Comunicação'],
+    end: ['Data de Fim da Comunicação'],
+    recurrence: ['Tipo de Recorrência'],
+    recurrenceDetail: ['Detalhes da Recorrência'],
+    taxonomy: ['Taxonomia'],
+    controlGroup: ['Grupo de controle universal'],
+    preapproved: ['Pré-Aprovado'],
+    campaignType: ['Tipo de Campanha (transacional/não transacional)'],
+    forum: ['A campanha passou por algum fórum de aprovação/alinhamento?'],
+    efficiency: ['Eficiência/Rentabilização'],
+    segmentBase: ['Público Abordado (Móvel/Residencial/Prospect)'],
+    regionals: ['Selecione as Regionais que devem receber a comunicação'],
+    platform: ['Plataforma'],
+    personType: ['Tipo Pessoa'],
+    extraColumns: ['Colunas/Variáveis adicionais do segmento'],
+    measurement: ['Quais os critérios de sucesso da sua ação?'],
+    excludedGroups: ['Selecione os grupos que devem ser EXCLUÍDOS da ação'],
+    communicationChoice: ['Qual comunicação irá ser feita com o Cliente'],
+    attachment: ['Anexo de comunicação, desenho e outros'],
+    smsBalance: ['Saldo do centro de custo (SMS)'],
+    communicationLink: ['Link da comunicação', 'URL da comunicação'],
+  };
+
+  const CANAIS = [
+    ['SMS', 'Comunicações - SMS'], ['E-mail', 'Comunicações - E-mail'], ['RCS', 'Comunicações - RCS'],
+    ['WhatsApp', 'Comunicações - Whatsapp'], ['Push', 'Comunicações - Push'], ['WibPush', 'Comunicações - Wibpush'],
+  ];
+  const OUTROS_CANAIS = ['Comunicações - Telemarketing (ativo)', 'Comunicações - PS8', 'Comunicações - Popup', 'Comunicações - Notify',
+    'Comunicações - URA', 'Comunicações - Advertising Studio', 'Comunicações - PZN Server Side', 'Comunicações - Outros'];
+
+  // A taxonomia é fixa (blocos separados por "_"); o OCR troca "_" por espaço.
+  function corrigirTaxonomia(t) {
+    const s = String(t || '').trim().replace(/[\s\-—–]+/g, '_').replace(/_+/g, '_');
+    return /^\d{8}_\d+_MTC_/i.test(s) ? s.toUpperCase() : String(t || '').trim();
+  }
+
+  // O OCR costuma ler "@" como "(Q", "(D" ou "©" e separar pontos com espaço.
+  function corrigirEmail(e) {
+    let s = String(e || '').replace(/\s+/g, '');
+    const dominio = '(?=(?:claro|akross|embratel|netservicos|globalhitss)[\\w.-]*\\.com)';
+    s = s.replace(/[(\[{][A-Za-z©]?@/, '@');
+    if (!s.includes('@')) s = s.replace(new RegExp('[(\\[{][A-Za-z©]?' + dominio, 'i'), '@');
+    if (!s.includes('@')) s = s.replace(new RegExp('©?' + dominio, 'i'), '@');
+    return s;
+  }
+
+  function secaoDe(texto) {
+    const k = semEspaco(texto);
+    if (/1geral/.test(k)) return 'geral';
+    if (/2publicosegmento/.test(k)) return 'segmento';
+    if (/3comunicacao/.test(k)) return 'comunicacao';
+    if (/^comentarios$/.test(k)) return 'comentarios';
+    return null;
+  }
+
+  function lerComentarios(blocos) {
+    const texto = blocos.join('\n');
+    const partes = texto.split(/(?=Comentado por )/i).map(s => s.trim()).filter(Boolean);
+    return partes.map(p => {
+      const m = p.match(/^Comentado por\s+(.+?)\s*(?:\(([^)]*)\))?\s*[-–]\s*(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2})/i);
+      return { author: m ? m[1].trim() : 'Não identificado', date: m ? m[3] : 'Não identificada', text: m ? p.slice(m[0].length).trim() : p };
+    });
+  }
+
+  // O comentário do DBM/Data Cloud traz o nome da entrada (segmento) e detalhes de entrega.
+  function lerSegmento(comentarios) {
+    const seg = {};
+    for (const c of comentarios) {
+      const t = c.text.replace(/\s+/g, ' ');
+      const e = t.match(/Entrada:?\s*(\d{8}[\s_]+\d+[\s_]+MTC[\s_][A-Z0-9_\s]+?)(?=\s+(?:Pasta|Total|Pontos|Contract|Demais)\b|$)/i);
+      const col = t.match(/Pontos de contato:?\s*(.+?)(?=\s+Ap[oó]s a autoriza|\s+Lembrete|$)/i);
+      if (col) seg.columns = col[1].replace(/^[-–\s]+/, '').trim();
+      if (e) seg.entry = corrigirTaxonomia(e[1]);
+      const p = t.match(/Pasta de entrada:?\s*([^\s].*?)(?=\s+(?:Total|Pontos|Contract|Demais|Ap[oó]s)\b|$)/i);
+      if (p) seg.folder = p[1].trim();
+      const n = t.match(/Total de registros?(?: ativados)?:?\s*([\d.]+)/i);
+      if (n) seg.total = n[1];
+      const a = t.match(/(atualizado\s+diariamente[^.]*\.)/i);
+      if (a) seg.updateRule = a[1].trim();
+      const d = t.match(/at[eé]\s+(\d{2}\/\d{2}\/\d{4})/i);
+      if (d) seg.deadline = d[1];
+      const pub = t.match(/publica[cç][aã]o leva[^.]*\./i);
+      if (pub) seg.publishTime = pub[0];
+      if (seg.entry) seg.sourceComment = c.author + ' · ' + c.date;
+    }
+    return seg;
+  }
+
+  function mapear(res) {
+    const pares = [], blocosComentario = [], filtros = [];
+    let secao = null;
+    for (const l of res.linhas) {
+      const nao = l.textos.filter(Boolean);
+      if (!nao.length) continue;
+      const s = secaoDe(nao.join(' '));
+      if (s) { secao = s; continue; }
+      if (secao === 'comentarios' || /^Comentado por /i.test(nao[0])) { secao = 'comentarios'; blocosComentario.push(l.textos.join(' ')); continue; }
+      if (l.textos.length >= 2) {
+        const rotulo = l.textos[0], valor = l.textos.slice(1).join(' ').trim();
+        if (!rotulo || /^[.\-—\s]*$/.test(rotulo)) continue;
+        pares.push({ rotulo, valor, pagina: l.pagina, secao });
+      }
+    }
+
+    const values = {}, sources = {}, usados = new Set();
+    const achar = (rotulos) => {
+      for (const r of rotulos) { // 1º: igualdade exata após normalizar (evita "Objetivo" × "Objetivo Detalhado")
+        const i = pares.findIndex((p, k) => !usados.has(k) && norm(p.rotulo) === norm(r));
+        if (i >= 0) return i;
+      }
+      let melhor = -1, nota = 0.82; // 2º: semelhança, para tolerar erros do OCR
+      for (const r of rotulos) pares.forEach((p, k) => { if (usados.has(k)) return; const s = semelhanca(p.rotulo, r); if (s > nota) { nota = s; melhor = k; } });
+      return melhor;
+    };
+    for (const [campo, rotulos] of Object.entries(ROTULOS)) {
+      const i = achar(rotulos);
+      if (i < 0) continue;
+      usados.add(i);
+      let v = pares[i].valor;
+      if (/31\/12\/1969/.test(v)) v = ''; // data "vazia" do Hike (epoch)
+      if (/^Especificar\s*:/i.test(v)) v = ''; // texto-modelo do formulário, não preenchido
+      if (v) { values[campo] = v; sources[campo] = { page: pares[i].pagina, snippet: pares[i].rotulo + ': ' + v.slice(0, 140) }; }
+    }
+
+    if (values.taxonomy) values.taxonomy = corrigirTaxonomia(values.taxonomy);
+    if (values.strategyEmail) values.strategyEmail = corrigirEmail(values.strategyEmail);
+    if (values.number) values.number = values.number.replace(/\D/g, '');
+    if (values.cost) values.cost = values.cost.replace(/\s+/g, '').toUpperCase();
+
+    // Comunicações por canal
+    const copies = {}, outrosCanais = [];
+    for (const [canal, rotulo] of CANAIS) {
+      const i = achar([rotulo]);
+      if (i >= 0) { usados.add(i); if (pares[i].valor && !/^Especificar\s*:/i.test(pares[i].valor)) { copies[canal] = pares[i].valor; sources['copy_' + canal] = { page: pares[i].pagina, snippet: rotulo }; } }
+    }
+    for (const rotulo of OUTROS_CANAIS) {
+      const i = achar([rotulo]);
+      if (i >= 0) { usados.add(i); if (pares[i].valor) outrosCanais.push(rotulo.replace('Comunicações - ', '')); }
+    }
+
+    // Canais: comunicações preenchidas + escolha declarada + sufixo da taxonomia
+    const canais = new Set(Object.keys(copies));
+    const escolha = values.communicationChoice || '';
+    [['SMS', /\bSMS\b/i], ['RCS', /\bRCS\b/i], ['E-mail', /e-?mail/i], ['Push', /\bpush\b/i], ['WhatsApp', /whats\s?app/i], ['WibPush', /wib\s?push/i]]
+      .forEach(([c, re]) => { if (re.test(escolha)) canais.add(c); });
+    const suf = { EML: 'E-mail', SMS: 'SMS', RCS: 'RCS', PSH: 'Push', WPP: 'WhatsApp', WIB: 'WibPush' }[String(values.taxonomy || '').split('_').pop()];
+    if (suf) canais.add(suf);
+    values.channels = [...canais];
+    values.channel = suf || values.channels[0] || '';
+    if (values.channel && copies[values.channel]) values.copy = copies[values.channel];
+
+    const url = Object.values(copies).join(' ').match(/https?:\/\/[^\s<>"']+/i);
+    if (!values.communicationLink && url) values.communicationLink = url[0].replace(/[),.;]+$/, '');
+
+    // Filtros do segmento que não viraram campo próprio
+    pares.forEach((p, k) => { if (!usados.has(k) && p.secao === 'segmento' && p.valor) filtros.push(p.rotulo + ': ' + p.valor); });
+    const resumo = [values.segmentBase && 'Base: ' + values.segmentBase, values.platform && 'Plataforma: ' + values.platform,
+      values.regionals && 'Regionais: ' + values.regionals, values.personType && 'Tipo pessoa: ' + values.personType, ...filtros,
+      values.excludedGroups && 'Grupos excluídos: ' + values.excludedGroups].filter(Boolean);
+    if (resumo.length) values.segmentDetails = resumo.join('\n');
+
+    if (['created', 'updatedAt', 'start', 'end'].some(k => /\b21:00(:00)?\b/.test(values[k] || '')))
+      values.dateTimezoneWarning = 'Datas com horário 21:00 no PDF: o Hike costuma gravar meia-noite UTC e exibir em horário de Brasília (o dia pretendido pode ser o seguinte). Confirmar com o solicitante.';
+
+    const comments = lerComentarios(blocosComentario);
+    const segment = lerSegmento(comments);
+    return { values, sources, comments, segment, copies, outrosCanais, modo: res.modo, pares };
+  }
+
+  global.HikeExtrator = { extrair, mapear, corrigirTaxonomia, _interno: { celulasDaPagina, norm, semelhanca } };
+})(window);
