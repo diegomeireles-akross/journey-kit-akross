@@ -24,6 +24,18 @@ O extrator fica em `hike-extrator.js` e roda inteiro no navegador. O PDF não é
 
 **Recomendação:** exporte a OS pelo Chrome (Imprimir → Salvar como PDF) para evitar o OCR.
 
+## Taxonomias e queries
+
+`geradores.js` gera, a partir da taxonomia base da OS, os nomes de cada peça na ordem de construção
+(DEs, atividades SQL e automação; jornada, teste e atividades por canal; callbacks e nova versão) e,
+a partir do **nome da segmentação de origem** (Data Cloud), as queries das DEs de disparo e de histórico.
+A query de disparo segue o modelo do manual: prefixo `ent.`, `NBP_ADS_FLAG = 1`, filtro de contato por canal,
+quarentena (padrão de 7 dias) e `TOP` sugerido de 25% para bases acima de 500 mil registros.
+
+Cada nome e cada query tem um botão **Copiar**. Ao copiar (pelo botão ou com Ctrl+C no campo), a etapa ganha o ✓ verde,
+com data e hora. Se o texto mudar depois (taxonomia, canais, TOP…), o check daquela etapa cai sozinho.
+A OS é salva automaticamente na primeira cópia.
+
 ## Bibliotecas (CDN)
 
 - PDF.js 3.11.174 (cdnjs)
