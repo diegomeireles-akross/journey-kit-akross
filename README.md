@@ -1,50 +1,55 @@
-# Journey Kit Akross
+# Jornadas Akross
 
-App web para construir jornadas no Salesforce Marketing Cloud (Claro / Martech) a partir da OS do Hike:
-lê o PDF do Briefing Unificado, diagnostica o que falta, gera as taxonomias de cada peça e acompanha as etapas
-de construção, teste e ativação.
+Ficha de construção de jornadas no Salesforce Marketing Cloud (Claro / Martech) a partir da OS do Hike.
+Cada OS percorre cinco passos: **Briefing → Nomes → Segmento e queries → Copy → Checklist**, mais o histórico.
 
 ## Como usar
 
-Abra o `index.html` no navegador (Chrome ou Edge). Não há servidor nem instalação.
-Os dados ficam no armazenamento local do navegador: use **Exportar JSON** para fazer backup.
+Abra o `index.html` no Chrome ou no Edge, ou acesse a página publicada. Não há servidor nem instalação.
 
-## Leitura do PDF do Hike
+1. **Importe o PDF da OS**: arraste o arquivo para a página ou use "Importar PDF do Hike". No Hike, prefira
+   Imprimir › Salvar como PDF do Chrome, que mantém o texto e evita o OCR.
+2. **Briefing**: o diagnóstico lista o que falta ou diverge, por gravidade (bloqueante, atenção, info). Revise os
+   campos (o selo `p.N` mostra a página e o trecho de origem) e marque o briefing como revisado.
+3. **Nomes**: os nomes de cada peça vêm na ordem de construção. Ao copiar, pelo botão ou com Ctrl+C, a etapa ganha o ✓.
+4. **Segmento e queries**: informe o nome da segmentação de origem (vem preenchido quando o DBM o citou no comentário),
+   escolha os campos da DE de disparo e copie as queries de disparo e de histórico.
+5. **Copy**: valide os textos de cada canal contra as regras.
+6. **Checklist**: acompanhe a construção, o teste e a ativação, com notas por item.
 
-O extrator fica em `hike-extrator.js` e roda inteiro no navegador. O PDF não é enviado a nenhum serviço.
+Os dados ficam no armazenamento local do navegador. Use **Backup** para baixar um JSON e **Restaurar** para recuperá-lo.
 
-1. Renderiza cada página e detecta a grade da tabela do Briefing Unificado (linhas horizontais e bordas verticais).
-2. Recorta cada célula (rótulo | valor).
-3. Lê o texto da célula:
-   - pela **camada de texto** do PDF, quando existe (PDF salvo pelo "Salvar como PDF" do Chrome), que é exato e rápido;
-   - por **OCR em português** (Tesseract.js) restrito à célula, quando o PDF não tem texto ("Microsoft Print to PDF"),
-     o que leva ~35 s por OS.
-4. Casa os rótulos com os campos conhecidos do Hike, recompõe a taxonomia (o OCR troca `_` por espaço),
-   corrige e-mails lidos com erro e extrai do comentário do DBM o segmento de entrada, a pasta, o volume e as colunas.
+## Arquivos
 
-**Recomendação:** exporte a OS pelo Chrome (Imprimir → Salvar como PDF) para evitar o OCR.
+| Arquivo | O que faz |
+|---|---|
+| `index.html` | Estrutura da página |
+| `app.css` | Visual (tema claro e escuro) |
+| `app.js` | Interface, rotas e estado |
+| `conteudo.js` | **Conteúdo editável**: etapas do Hike, campos do briefing, checklist e regras de copy |
+| `geradores.js` | Taxonomias, catálogo de campos da query e geração das queries |
+| `hike-extrator.js` | Leitura do PDF da OS (camada de texto ou OCR por célula, tudo local) |
 
-## Taxonomias e queries
+## Campos da DE de disparo
 
-`geradores.js` gera, a partir da taxonomia base da OS, os nomes de cada peça na ordem de construção
-(DEs, atividades SQL e automação; jornada, teste e atividades por canal; callbacks e nova versão) e,
-a partir do **nome da segmentação de origem** (Data Cloud), as queries das DEs de disparo e de histórico.
-A query de disparo segue o modelo do manual: prefixo `ent.`, `NBP_ADS_FLAG = 1`, filtro de contato por canal,
-quarentena (padrão de 7 dias) e `TOP` sugerido de 25% para bases acima de 500 mil registros.
+O catálogo em `geradores.js` vem do manual (query modelo e tabela da DE), do guia de criação de DEs e dos vídeos de treinamento.
 
-Cada nome e cada query tem um botão **Copiar**. Ao copiar (pelo botão ou com Ctrl+C no campo), a etapa ganha o ✓ verde,
-com data e hora. Se o texto mudar depois (taxonomia, canais, TOP…), o check daquela etapa cai sozinho.
-A OS é salva automaticamente na primeira cópia.
+- **Obrigatórios** (sempre na query): `SubscriberKey`, `NBP_ADS_FLAG AS Flag_Superabordagem` e `GETDATE() AS Data_Entrada`.
+- **Padrão** (marcados quando a OS usa o canal, porque o CDP só entrega a coluna de canais pedidos no Hike):
+  `FirstName`, `EmailAddress`, `FormattedE164PhoneNumber`, `Operadora_SMS`, `RCS_Available_Flag AS RCS_Communication`,
+  `Contract_Id_Minha_Claro_Movel AS Phone_PUSH`, `Optin_MCM`, `Wibpush_Enabled_Flag` e `Razao_Social` (para pessoa jurídica).
+- **Opcionais**: `LastName`, `Optin_MCR`, perfil (`Age_numeric`, `GenderId`, `City_Mobile`, `UF_Mobile`, `CountryId`, `Platform_Code`)
+  e os exemplos de personalização do manual. Qualquer outra coluna pode ser adicionada à mão.
 
-## Bibliotecas (CDN)
+Os selos "entregue" e "não listado" cruzam cada campo com as colunas que o DBM citou no comentário da OS.
 
-- PDF.js 3.11.174 (cdnjs)
-- Tesseract.js 5 (jsDelivr), que baixa o modelo de português no primeiro uso
+## Leitura do PDF
 
-Para usar cópias locais, defina `window.JK_LIBS` antes de carregar `hike-extrator.js`
-(`pdfWorker` e `tesseract: { workerPath, corePath, langPath }`).
+O extrator detecta a grade da tabela do Briefing Unificado, recorta cada célula e lê o texto pela camada de texto do PDF ou,
+sem ela, por OCR em português (Tesseract.js) restrito à célula, o que leva cerca de 35 s por OS. Ele recompõe a taxonomia,
+corrige e-mails lidos com erro e extrai do comentário do DBM o segmento de entrada, a pasta, o volume e as colunas.
 
 ## Dados e LGPD
 
-As OS trazem nomes e e-mails de colaboradores e, às vezes, telefones da seed list. O app processa tudo localmente,
-não guarda as imagens das páginas e não envia dados a terceiros. Não versione PDFs de OS ou backups JSON neste repositório.
+As OS trazem nomes e e-mails de colaboradores. O app processa tudo localmente, não guarda imagens das páginas e não envia
+dados a terceiros. Não versione PDFs de OS nem backups JSON neste repositório (o `.gitignore` já bloqueia os dois).
