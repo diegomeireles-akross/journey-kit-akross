@@ -67,11 +67,15 @@
     grupos.push({ titulo: 'Journey Builder', itens: jb });
 
     const cb = [];
-    cs.filter(c => COM_CALLBACK.includes(c)).forEach(c => {
+    const tipos = ctx.tipos || {};
+    const comCallback = cs.filter(c => COM_CALLBACK.includes(c) || (c === 'E-mail' && tipos['E-mail'] === 'custom'));
+    comCallback.forEach(c => {
       const n = Math.max(1, Math.min(20, Number((mensagens || {})[c]) || 1));
+      const suf = SUFIXO[c];
+      const modelo = c === 'E-mail' ? 'MODELO_CALLBACK_CUSTOM' : 'MODELO_CALLBACK_CUSTOM_RCS_WPP';
       for (let i = 1; i <= n; i++) {
-        cb.push({ id: 'cb_de_' + SUFIXO[c] + '_' + i, nome: 'DE de callback ' + c + ' ' + i, valor: b + '_callback_' + SUFIXO[c] + '_' + i, dica: 'Copiar o modelo MODELO_CALLBACK_CUSTOM_RCS_WPP das Shared Data Extensions.' });
-        cb.push({ id: 'cb_evt_' + SUFIXO[c] + '_' + i, nome: 'Evento Wait Until API Event ' + c + ' ' + i, valor: b + '_API_' + SUFIXO[c] + '_' + i, dica: 'Copiar a Event Definition Key gerada e colar na Custom Activity (callback = Sim).' });
+        cb.push({ id: 'cb_de_' + suf + '_' + i, nome: 'DE de callback ' + c + ' ' + i, valor: b + '_CALLBACK_' + suf + '_' + i, dica: 'Duplicar ' + modelo + ' (raiz das Shared Data Extensions) na pasta do centro de custo.' });
+        cb.push({ id: 'cb_evt_' + suf + '_' + i, nome: 'Evento Wait Until API Event ' + c + ' ' + i, valor: b + '_API_' + suf + (c === 'E-mail' ? '_CB' + (i > 1 ? '_' + i : '') : '_' + i), dica: 'Create New › copiar a Event Definition Key › colar na Custom Activity com "O disparo possui callback?" = Sim.' });
       }
     });
     if (cb.length) grupos.push({ titulo: 'Callbacks (se a jornada usar)', opcional: true, itens: cb });
@@ -97,7 +101,7 @@
   }
 
   // ------------------------------------------------------------ catálogo de campos
-  // Fontes: Manual Completo de Construção de Jornadas (query modelo e tabela da DE de disparo),
+  // Fontes: Manual Completo de Construção de Jornadas (query modelo e tabela da DE de disparo), Colinha MKT Cloud (query de exemplo),
   // guia "Criação de DEs no Marketing Cloud" (query de exemplo) e vídeos 09, 10, 11, 13 e 14.
   // grupo: obrigatorio (sempre na query) · padrao (marcado por padrão) · opcional
   // canais: o campo só é padrão quando a OS usa um desses canais (o CDP só entrega a coluna de canais pedidos no Hike).
@@ -111,13 +115,15 @@
     { id: 'LastName', expr: 'LastName', grupo: 'opcional', secao: 'Identificação e personalização', desc: 'Sobrenome.' },
 
     { id: 'EmailAddress', expr: 'EmailAddress', grupo: 'padrao', canais: ['E-mail'], secao: 'Contato e elegibilidade', desc: 'E-mail. Nome obrigatório para o e-mail nativo.' },
-    { id: 'FormattedE164PhoneNumber', expr: 'FormattedE164PhoneNumber', grupo: 'padrao', canais: ['SMS', 'RCS', 'WhatsApp', 'WibPush'], secao: 'Contato e elegibilidade', desc: 'Telefone com 55 + DDD + número (13 dígitos). Nome exigido por SMS, RCS e WhatsApp.' },
+    { id: 'FormattedE164PhoneNumber', expr: 'FormattedE164PhoneNumber', grupo: 'padrao', canais: ['SMS', 'RCS', 'WhatsApp'], secao: 'Contato e elegibilidade', desc: 'Telefone com 55 + DDD + número (13 dígitos). Nome exigido por SMS, RCS e WhatsApp.' },
     { id: 'Operadora_SMS', expr: 'Operadora_SMS', grupo: 'padrao', canais: ['SMS'], secao: 'Contato e elegibilidade', desc: 'Operadora da linha, para o Decision Split de shortcode (Claro × concorrência).' },
     { id: 'RCS_Communication', expr: 'RCS_Available_Flag AS RCS_Communication', grupo: 'padrao', canais: ['RCS'], secao: 'Contato e elegibilidade', desc: 'Flag de RCS habilitado (1/0), usada no Decision Split antes do RCS.' },
     { id: 'Phone_PUSH', expr: 'Contract_Id_Minha_Claro_Movel AS Phone_PUSH', grupo: 'padrao', canais: ['Push'], secao: 'Contato e elegibilidade', desc: 'Telefone do app Minha Claro Móvel, sem o 55 (DDD + número, 11 dígitos).' },
     { id: 'Optin_MCM', expr: 'Optin_MCM', grupo: 'padrao', canais: ['Push'], secao: 'Contato e elegibilidade', desc: 'Opt-in de Push no app Minha Claro Móvel (1/0).' },
     { id: 'Optin_MCR', expr: 'Optin_MCR', grupo: 'opcional', canais: ['Push'], secao: 'Contato e elegibilidade', desc: 'Opt-in de Push no app Minha Claro Residencial (1/0).' },
     { id: 'Wibpush_Enabled_Flag', expr: 'Wibpush_Enabled_Flag', grupo: 'padrao', canais: ['WibPush'], secao: 'Contato e elegibilidade', desc: 'Opt-in de WibPush (Android).' },
+    { id: 'Wibpush_Phone_Number', expr: 'Wibpush_Phone_Number', grupo: 'padrao', canais: ['WibPush'], secao: 'Contato e elegibilidade', desc: 'Telefone do WibPush, sem o 55 (DDD + número).' },
+    { id: 'Telefone_SMS', expr: 'Telefone_SMS', grupo: 'opcional', canais: ['SMS'], secao: 'Contato e elegibilidade', desc: 'Telefone do SMS como vem do CDP (aparece na query de exemplo da Colinha).' },
 
     { id: 'Age_numeric', expr: 'Age_numeric', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'Idade.' },
     { id: 'GenderId', expr: 'GenderId', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'Gênero.' },
@@ -165,7 +171,8 @@
   const TELEFONE = '(DE1.FormattedE164PhoneNumber IS NOT NULL AND LEN(DE1.FormattedE164PhoneNumber) = 13)';
   const FILTRO = {
     'E-mail': 'DE1.EmailAddress IS NOT NULL',
-    SMS: TELEFONE, RCS: TELEFONE, WhatsApp: TELEFONE, WibPush: TELEFONE,
+    SMS: TELEFONE, RCS: TELEFONE, WhatsApp: TELEFONE,
+    WibPush: 'DE1.Wibpush_Phone_Number IS NOT NULL',
     Push: 'DE1.Contract_Id_Minha_Claro_Movel IS NOT NULL',
   };
 
@@ -219,5 +226,7 @@
     return { disparo: sql, historico, avisos, colunas: select };
   }
 
-  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO };
+  function nomeSaida(expr) { const m = String(expr).match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i); return m ? m[1] : colunaOrigem(expr); }
+
+  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, nomeSaida };
 })(typeof window !== 'undefined' ? window : globalThis);

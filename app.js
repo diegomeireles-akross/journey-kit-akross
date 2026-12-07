@@ -11,7 +11,7 @@
   const STORE = 'akross_jornadas_v1';
   const PASSOS = [
     ['briefing', 'Briefing'], ['nomes', 'Nomes'], ['queries', 'Segmento e queries'],
-    ['copy', 'Copy'], ['checklist', 'Checklist'], ['historico', 'Histórico'],
+    ['copy', 'Canais'], ['checklist', 'Checklist'], ['historico', 'Histórico'],
   ];
   const ICONE_OK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -46,6 +46,7 @@
     o.segment = o.segment || {};
     o.query = o.query || {};
     o.copiados = o.copiados || {};
+    o.tipos = o.tipos || {};
     const copies = {};
     Object.entries(o.copies || {}).forEach(([c, v]) => { copies[c] = typeof v === 'string' ? { texto: v } : (v || {}); });
     if (o.copy && o.channel && !copies[o.channel]) copies[o.channel] = { texto: o.copy };
@@ -82,7 +83,8 @@
   window.addEventListener('hashchange', () => { rota = lerRota(); render(); $('#main').scrollTo?.(0, 0); window.scrollTo(0, 0); });
 
   // --------------------------------------------------------- cálculos da OS
-  function nomesDaOS(o) { return G.taxonomias(o.taxonomy, o.channels, o.messages, { numero: o.number, centroCusto: o.cost }); }
+  const tipoDe = (o, c) => (C.TIPOS_CANAL[c] || []).includes(o.tipos[c]) ? o.tipos[c] : C.TIPO_PADRAO[c];
+  function nomesDaOS(o) { return G.taxonomias(o.taxonomy, o.channels, o.messages, { numero: o.number, centroCusto: o.cost, tipos: Object.fromEntries((o.channels || []).map(c => [c, tipoDe(o, c)])) }); }
   function camposDaOS(o) {
     return G.campos({ canais: o.channels, tipoPessoa: o.personType, escolhas: o.query.campos || {}, personalizados: o.query.personalizados || [], colunasEntregues: o.segment.columns });
   }
@@ -145,7 +147,20 @@
       if (op.max && n > op.max) r.push(['erro', rot + ': ' + n + ' caracteres (máximo ' + op.max + ').']);
       if (op.palavras) { const w = (v[k] || '').trim() ? v[k].trim().split(/\s+/).length : 0; if (w > op.palavras) r.push(['aviso', rot + ': ' + w + ' palavras (referência ' + op.palavras + ').']); }
     });
-    return r.concat(regra.regras(v), C.REGRA_LINK(Object.values(v).join(' ')));
+    return r.concat(regra.regras(v), C.REGRA_LINK(Object.values(v).join(' ')), problemasVariaveis(o, canal));
+  }
+  function problemasVariaveis(o, canal) {
+    if (canal === 'WibPush') return [];
+    const texto = Object.values(o.copies[canal] || {}).join(' ');
+    const tipo = tipoDe(o, canal), r = [];
+    const nativas = [...texto.matchAll(/%%([A-Za-z0-9_]+)%%/g)].map(m => m[1]);
+    const custom = [...texto.matchAll(/<<\$?([A-Za-z0-9_]+)\$?>>/g)].map(m => m[1]);
+    if (tipo === 'custom' && nativas.some(n => !C.VARIAVEIS_SISTEMA.test(n))) r.push(['erro', 'Atividade Custom: use <<Campo>> nas variáveis, não %%Campo%%.']);
+    if (tipo === 'nativo' && custom.length) r.push(['erro', 'Atividade nativa: use %%Campo%% nas variáveis, não <<Campo>>.']);
+    const disponiveis = new Set(camposDaOS(o).filter(c => c.marcado).map(c => G.nomeSaida(c.expr).toLowerCase()));
+    const faltam = [...new Set(nativas.concat(custom))].filter(n => !C.VARIAVEIS_SISTEMA.test(n) && !disponiveis.has(n.toLowerCase()));
+    if (faltam.length) r.push(['aviso', 'Variável sem coluna marcada na DE de disparo: ' + faltam.join(', ') + '. Marque o campo no passo Segmento e queries.']);
+    return r;
   }
   const copyVazia = (o, c) => !Object.values(o.copies[c] || {}).some(tem);
 
@@ -199,6 +214,25 @@
       if (!o) { ir('#/'); return; }
       renderOS(o);
     } else renderHome();
+  }
+
+  function linksAtuais() {
+    try { const l = JSON.parse(localStorage.getItem('akross_links')); if (Array.isArray(l)) return l; } catch (e) { /* padrão */ }
+    return C.LINKS;
+  }
+  function renderLinks(editando) {
+    const box = $('#links'); if (!box) return;
+    const l = linksAtuais();
+    box.innerHTML = editando
+      ? '<textarea id="linksTxt" rows="6" aria-label="Links: um por linha, no formato Nome | URL">' + esc(l.map(([n, u]) => n + ' | ' + u).join('\n')) + '</textarea><div class="side-tools"><button class="icon-btn" id="linksSalvar">Salvar</button><button class="icon-btn" id="linksPadrao">Restaurar padrão</button></div><p class="hint">Um por linha: Nome | URL. Ficam só neste navegador.</p>'
+      : '<div class="links-head"><span>Links úteis</span><button class="icon-btn" id="linksEditar">Editar</button></div>' + l.map(([n, u]) => '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(n) + '</a>').join('');
+    $('#linksEditar')?.addEventListener('click', () => renderLinks(true));
+    $('#linksSalvar')?.addEventListener('click', () => {
+      const novos = $('#linksTxt').value.split('\n').map(x => x.split('|').map(y => y.trim())).filter(([n, u]) => n && /^https?:\/\//i.test(u || ''));
+      try { localStorage.setItem('akross_links', JSON.stringify(novos)); } catch (e) { /* sem armazenamento */ }
+      renderLinks(false);
+    });
+    $('#linksPadrao')?.addEventListener('click', () => { try { localStorage.removeItem('akross_links'); } catch (e) { /* */ } renderLinks(false); });
   }
 
   function renderSidebar() {
@@ -512,20 +546,30 @@
     $('#segEntry', el).addEventListener('change', () => { log(o, 'Segmentação de origem', seg.entry || 'removida'); salvar(); });
   }
 
-  // ----------------------------------------------------------- passo: copy
+  // ---------------------------------------------------------- passo: canais
   function pCopy(o, el) {
     const cs = C.CANAIS.filter(c => (o.channels || []).includes(c));
-    if (!cs.length) { el.innerHTML = '<section class="sec"><p class="muted">Marque os canais da OS no passo Briefing para validar as copies.</p></section>'; return; }
+    if (!cs.length) { el.innerHTML = '<section class="sec"><p class="muted">Marque os canais da OS no passo Briefing.</p></section>'; return; }
     let canal = canalCopyAtivo[o.id] && cs.includes(canalCopyAtivo[o.id]) ? canalCopyAtivo[o.id] : cs[0];
     const estadoCanal = (c) => copyVazia(o, c) ? 'vazio' : (problemasCopy(o, c).some(r => r[0] === 'erro') ? 'erro' : '');
     const desenhar = () => {
       const regra = C.COPY[canal]; const v = o.copies[canal] = o.copies[canal] || {};
-      el.innerHTML = '<section class="sec"><div class="sec-head"><div><h2>Copy por canal</h2><p>Valide os textos contra as regras de cada canal antes de montar as atividades.</p></div></div>' +
-        '<div class="canal-tabs" role="tablist">' + cs.map(c => '<button class="canal-tab" role="tab" aria-selected="' + (c === canal) + '" data-ccanal="' + c + '"><span class="dot ' + estadoCanal(c) + '"></span>' + esc(c) + '</button>').join('') + '</div>' +
+      const tipo = tipoDe(o, canal), opcoes = C.TIPOS_CANAL[canal] || [];
+      const chave = canal + '/' + tipo;
+      const guia = C.GUIA[chave] || [];
+      const trechos = C.TRECHOS[chave] || [];
+      const sintaxe = canal === 'WibPush' ? 'O WibPush não aceita variáveis.' : (tipo === 'custom' ? 'Variáveis: <<Campo>> com o nome exato da coluna (diferencia maiúsculas).' : 'Variáveis: %%Campo%% com o nome exato da coluna.');
+      el.innerHTML = '<section class="sec"><div class="canal-tabs" role="tablist" aria-label="Canais">' + cs.map(c => '<button class="canal-tab" role="tab" aria-selected="' + (c === canal) + '" data-ccanal="' + c + '"><span class="dot ' + estadoCanal(c) + '"></span>' + esc(c) + ' <span class="hint" style="color:inherit;opacity:.75">' + (tipoDe(o, c) === 'custom' ? 'custom' : 'nativo') + '</span></button>').join('') + '</div>' +
+        (opcoes.length > 1 ? '<div class="tipo-sel" role="radiogroup" aria-label="Tipo de atividade">' + opcoes.map(t => '<label><input type="radio" name="tipo" value="' + t + '"' + (t === tipo ? ' checked' : '') + '> ' + (t === 'custom' ? 'Custom Activity' : 'Atividade nativa') + '</label>').join('') + '</div>' : '') +
+        '</section>' +
+        '<section class="sec"><div class="sec-head"><div><h2>Copy de ' + esc(canal) + '</h2><p>' + esc(sintaxe) + '</p></div></div>' +
         '<div class="copy-layout"><div class="grid" style="grid-template-columns:1fr">' + regra.partes.map(([k, rot, op]) =>
           '<div class="f"><div class="lab"><label for="c_' + k + '">' + esc(rot) + '</label><span class="contador" id="cnt_' + k + '"></span></div>' +
-          ((op.linhas || 1) > 1 ? '<textarea id="c_' + k + '" data-c="' + k + '" rows="' + (op.linhas || 2) + '"' + (op.mono ? ' class="mono"' : '') + '>' + esc(v[k] || '') + '</textarea>' : '<input id="c_' + k + '" data-c="' + k + '" value="' + esc(v[k] || '') + '"' + (op.mono ? ' class="mono"' : '') + '>') + '</div>').join('') +
-        '</div><aside class="regras"><h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p><div class="notes" id="cRes"></div></aside></div></section>';
+          ((op.linhas || 1) > 1 ? '<textarea id="c_' + k + '" data-c="' + k + '" rows="' + op.linhas + '"' + (op.mono ? ' class="mono"' : '') + '>' + esc(v[k] || '') + '</textarea>' : '<input id="c_' + k + '" data-c="' + k + '" value="' + esc(v[k] || '') + '"' + (op.mono ? ' class="mono"' : '') + '>') + '</div>').join('') +
+        '</div><aside class="regras"><h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p><div class="notes" id="cRes"></div></aside></div></section>' +
+        (guia.length ? '<section class="sec"><div class="sec-head"><div><h2>Como configurar ' + (tipo === 'custom' ? 'a Custom de ' : 'o ') + esc(canal) + (tipo === 'custom' ? '' : ' nativo') + '</h2><p>Da Colinha MKT Cloud, do manual e dos vídeos de treinamento.</p></div></div><ol class="guia">' + guia.map(g => '<li>' + esc(g) + '</li>').join('') + '</ol></section>' : '') +
+        (trechos.length ? '<section class="sec"><div class="sec-head"><div><h2>Trechos para colar no HTML</h2><p>Copie e cole no código do e-mail: a etapa fica marcada.</p></div></div><div class="copy-list" id="trechos"></div></section>' : '') +
+        (chave === 'E-mail/nativo' ? '<section class="sec"><div class="sec-head"><div><h2>Einstein</h2></div></div><dl class="einstein">' + C.EINSTEIN.map(([t, d]) => '<dt>' + esc(t) + '</dt><dd>' + esc(d) + '</dd>').join('') + '</dl></section>' : '');
       const atualizar = () => {
         regra.partes.forEach(([k, , op]) => {
           const n = (v[k] || '').length, c = $('#cnt_' + k, el);
@@ -538,10 +582,17 @@
         $$('[data-ccanal]', el).forEach(b => { b.querySelector('.dot').className = 'dot ' + estadoCanal(b.dataset.ccanal); });
       };
       atualizar();
+      if (trechos.length) {
+        const box = $('#trechos', el);
+        const pintar = () => { box.innerHTML = trechos.map((t, i) => htmlItem(o, t, i + 1, t.valor.includes('\n'))).join(''); };
+        pintar();
+        ligarItensDinamico(o, box, () => trechos, pintar);
+      }
       $$('[data-c]', el).forEach(i => {
         i.addEventListener('input', () => { v[i.dataset.c] = i.value; o.updated = agora(); salvar(); atualizar(); });
         i.addEventListener('change', () => { log(o, 'Copy editada', canal); salvar(); renderHead(o); });
       });
+      $$('input[name="tipo"]', el).forEach(r => r.addEventListener('change', () => { o.tipos[canal] = r.value; log(o, 'Tipo de atividade', canal + ': ' + r.value); salvar(); desenhar(); renderHead(o); }));
       $$('[data-ccanal]', el).forEach(b => b.addEventListener('click', () => { canal = canalCopyAtivo[o.id] = b.dataset.ccanal; desenhar(); }));
     };
     desenhar();
@@ -665,5 +716,6 @@
   window.addEventListener('drop', e => { e.preventDefault(); if (e.target.closest && e.target.closest('#drop')) return; const f = e.dataTransfer?.files?.[0]; if (f) importarPDF(f, null); });
 
   salvar();
+  renderLinks(false);
   render();
 })();
