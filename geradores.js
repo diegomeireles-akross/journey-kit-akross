@@ -3,7 +3,8 @@
  * Regras do "Manual Completo de Construção de Jornadas" e do guia "Criação de DEs no Marketing Cloud".
  *
  * API: JKGeradores.taxonomias(taxonomia, canais, mensagensPorCanal) -> { base, avisos, grupos: [{ titulo, itens: [{ id, nome, valor, dica }] }] }
- *      JKGeradores.queries({ entrada, taxonomia, canais, top, quarentena, extras, numero }) -> { disparo, historico, avisos, colunas }
+ *      JKGeradores.campos({ canais, tipoPessoa, escolhas, personalizados, colunasEntregues }) -> [{ id, expr, grupo, secao, marcado, padrao, naEntrega }]
+ *      JKGeradores.queries({ entrada, taxonomia, canais, colunas, top, quarentena, numero }) -> { disparo, historico, avisos, colunas }
  *      JKGeradores.sugerirTop(total) -> { top, motivo }
  */
 (function (global) {
@@ -95,15 +96,72 @@
     return { top: String(top), motivo: 'Base com ' + n.toLocaleString('pt-BR') + ' registros (acima de 500 mil): sugerido 25% por execução. Confirme o corte com o DBM.' };
   }
 
-  // Colunas de contato por canal, com os nomes usados nos segmentos da CDP.
-  const COLUNAS = {
-    'E-mail': ['EmailAddress'],
-    SMS: ['FormattedE164PhoneNumber', 'Operadora_SMS'],
-    RCS: ['FormattedE164PhoneNumber', 'RCS_Available_Flag AS RCS_Communication'],
-    Push: ['Contract_Id_Minha_Claro_Movel AS Phone_PUSH', 'Optin_MCM'],
-    WhatsApp: ['FormattedE164PhoneNumber'],
-    WibPush: ['FormattedE164PhoneNumber', 'Wibpush_Enabled_Flag'],
-  };
+  // ------------------------------------------------------------ catálogo de campos
+  // Fontes: Manual Completo de Construção de Jornadas (query modelo e tabela da DE de disparo),
+  // guia "Criação de DEs no Marketing Cloud" (query de exemplo) e vídeos 09, 10, 11, 13 e 14.
+  // grupo: obrigatorio (sempre na query) · padrao (marcado por padrão) · opcional
+  // canais: o campo só é padrão quando a OS usa um desses canais (o CDP só entrega a coluna de canais pedidos no Hike).
+  const CAMPOS = [
+    { id: 'SubscriberKey', expr: 'SubscriberKey', grupo: 'obrigatorio', secao: 'Obrigatórios', desc: 'Claro ID. Nome exigido pelas Custom Activities, relatórios e logs.' },
+    { id: 'Flag_Superabordagem', expr: 'NBP_ADS_FLAG AS Flag_Superabordagem', grupo: 'obrigatorio', secao: 'Obrigatórios', desc: 'Trava de superabordagem do DBM; também é filtro da query.' },
+    { id: 'Data_Entrada', expr: 'GETDATE() AS Data_Entrada', grupo: 'obrigatorio', secao: 'Obrigatórios', desc: 'Data da execução; base da quarentena no histórico.' },
+
+    { id: 'FirstName', expr: 'FirstName', grupo: 'padrao', secao: 'Identificação e personalização', desc: 'Primeiro nome para personalizar (%%FirstName%%).' },
+    { id: 'Razao_Social', expr: 'Razao_Social', grupo: 'padrao', pj: true, secao: 'Identificação e personalização', desc: 'Nome da empresa. Padrão quando o público é pessoa jurídica.' },
+    { id: 'LastName', expr: 'LastName', grupo: 'opcional', secao: 'Identificação e personalização', desc: 'Sobrenome.' },
+
+    { id: 'EmailAddress', expr: 'EmailAddress', grupo: 'padrao', canais: ['E-mail'], secao: 'Contato e elegibilidade', desc: 'E-mail. Nome obrigatório para o e-mail nativo.' },
+    { id: 'FormattedE164PhoneNumber', expr: 'FormattedE164PhoneNumber', grupo: 'padrao', canais: ['SMS', 'RCS', 'WhatsApp', 'WibPush'], secao: 'Contato e elegibilidade', desc: 'Telefone com 55 + DDD + número (13 dígitos). Nome exigido por SMS, RCS e WhatsApp.' },
+    { id: 'Operadora_SMS', expr: 'Operadora_SMS', grupo: 'padrao', canais: ['SMS'], secao: 'Contato e elegibilidade', desc: 'Operadora da linha, para o Decision Split de shortcode (Claro × concorrência).' },
+    { id: 'RCS_Communication', expr: 'RCS_Available_Flag AS RCS_Communication', grupo: 'padrao', canais: ['RCS'], secao: 'Contato e elegibilidade', desc: 'Flag de RCS habilitado (1/0), usada no Decision Split antes do RCS.' },
+    { id: 'Phone_PUSH', expr: 'Contract_Id_Minha_Claro_Movel AS Phone_PUSH', grupo: 'padrao', canais: ['Push'], secao: 'Contato e elegibilidade', desc: 'Telefone do app Minha Claro Móvel, sem o 55 (DDD + número, 11 dígitos).' },
+    { id: 'Optin_MCM', expr: 'Optin_MCM', grupo: 'padrao', canais: ['Push'], secao: 'Contato e elegibilidade', desc: 'Opt-in de Push no app Minha Claro Móvel (1/0).' },
+    { id: 'Optin_MCR', expr: 'Optin_MCR', grupo: 'opcional', canais: ['Push'], secao: 'Contato e elegibilidade', desc: 'Opt-in de Push no app Minha Claro Residencial (1/0).' },
+    { id: 'Wibpush_Enabled_Flag', expr: 'Wibpush_Enabled_Flag', grupo: 'padrao', canais: ['WibPush'], secao: 'Contato e elegibilidade', desc: 'Opt-in de WibPush (Android).' },
+
+    { id: 'Age_numeric', expr: 'Age_numeric', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'Idade.' },
+    { id: 'GenderId', expr: 'GenderId', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'Gênero.' },
+    { id: 'City_Mobile', expr: 'City_Mobile', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'Cidade da linha móvel.' },
+    { id: 'UF_Mobile', expr: 'UF_Mobile', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'UF da linha móvel.' },
+    { id: 'CountryId', expr: 'CountryId', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'País.' },
+    { id: 'Platform_Code', expr: 'Platform_Code', grupo: 'opcional', secao: 'Perfil do cliente', desc: 'Plataforma do produto (pós, controle, pré…).' },
+
+    { id: 'Valor_Fatura', expr: 'Valor_Fatura', grupo: 'opcional', secao: 'Personalização e mensuração (exemplos do manual)', desc: 'Só se pedido no Hike.' },
+    { id: 'Data_Vencimento', expr: 'Data_Vencimento', grupo: 'opcional', secao: 'Personalização e mensuração (exemplos do manual)', desc: 'Só se pedido no Hike.' },
+    { id: 'Descricao_Oferta', expr: 'Descricao_Oferta', grupo: 'opcional', secao: 'Personalização e mensuração (exemplos do manual)', desc: 'Só se pedido no Hike.' },
+    { id: 'Data_Ativacao_DCC', expr: 'Data_Ativacao_DCC', grupo: 'opcional', secao: 'Personalização e mensuração (exemplos do manual)', desc: 'Exemplo de coluna de conversão.' },
+  ];
+
+  function chave(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function colunaOrigem(expr) { return String(expr).split(/\s+AS\s+/i)[0].replace(/^DE1\./, ''); }
+
+  // Monta a lista de campos para a OS: marcado = escolha salva ou regra padrão.
+  function campos(contexto) {
+    const ctx = contexto || {};
+    const cs = ctx.canais || [];
+    const pj = /jur[ií]dica|\bpj\b|cnpj|pme/i.test(ctx.tipoPessoa || '');
+    const escolhas = ctx.escolhas || {};
+    const entrega = chave(ctx.colunasEntregues);
+    const lista = CAMPOS.map(c => {
+      const padrao = c.grupo === 'obrigatorio' || (c.grupo === 'padrao' && (c.canais ? c.canais.some(x => cs.includes(x)) : (c.pj ? pj : true)));
+      const doCanal = !c.canais || c.canais.some(x => cs.includes(x));
+      const nomes = [colunaOrigem(c.expr), c.id];
+      return Object.assign({}, c, {
+        padrao, doCanal,
+        marcado: c.grupo === 'obrigatorio' ? true : (c.id in escolhas ? !!escolhas[c.id] : padrao),
+        naEntrega: entrega ? nomes.some(n => entrega.includes(chave(n))) : null,
+      });
+    });
+    (ctx.personalizados || []).forEach(nome => {
+      const expr = String(nome).trim();
+      if (!expr) return;
+      const id = 'custom:' + expr;
+      lista.push({ id, expr, grupo: 'personalizado', secao: 'Adicionados por você', desc: 'Coluna informada manualmente.', padrao: true, doCanal: true,
+        marcado: id in escolhas ? !!escolhas[id] : true, naEntrega: entrega ? entrega.includes(chave(colunaOrigem(expr))) : null });
+    });
+    return lista;
+  }
+
   const TELEFONE = '(DE1.FormattedE164PhoneNumber IS NOT NULL AND LEN(DE1.FormattedE164PhoneNumber) = 13)';
   const FILTRO = {
     'E-mail': 'DE1.EmailAddress IS NOT NULL',
@@ -112,30 +170,36 @@
   };
 
   function colunaSQL(c) {
-    const m = String(c).trim().match(/^(?:DE1\.)?\[?([A-Za-z0-9_]+)\]?(?:\s+AS\s+\[?([A-Za-z0-9_]+)\]?)?$/i);
+    const t = String(c).trim();
+    if (/^GETDATE\(\)\s+AS\s+[A-Za-z0-9_]+$/i.test(t)) return t.replace(/^getdate\(\)/i, 'GETDATE()');
+    const m = t.match(/^(?:DE1\.)?\[?([A-Za-z0-9_]+)\]?(?:\s+AS\s+\[?([A-Za-z0-9_]+)\]?)?$/i);
     if (!m) return null;
     return 'DE1.' + m[1] + (m[2] ? ' AS ' + m[2] : '');
   }
 
+  // op.colunas: expressões já escolhidas (ex.: "RCS_Available_Flag AS RCS_Communication").
   function queries(op) {
     const avisos = [];
     const entrada = limparEntrada(op.entrada);
     const b = base(op.taxonomia);
     const cs = ordenarCanais(op.canais);
     if (!entrada) return { disparo: '', historico: '', avisos: ['Informe o nome da segmentação de origem para gerar as queries.'], colunas: [] };
-    if (!b) avisos.push('Informe a taxonomia base (seção 2): ela dá nome às DEs usadas na query.');
+    if (!b) avisos.push('Informe a taxonomia base (passo 2): ela dá nome às DEs usadas na query.');
     if (op.numero && !entrada.includes(String(op.numero))) avisos.push('O nome da segmentação não contém o número do Hike (' + op.numero + '): confira se é o segmento certo.');
-    if (!cs.length) avisos.push('Nenhum canal marcado: a query sai sem colunas e filtros de contato.');
+    if (!cs.length) avisos.push('Nenhum canal marcado: a query sai sem filtro de contato.');
 
-    const colunas = ['SubscriberKey'];
-    cs.forEach(c => COLUNAS[c].forEach(x => colunas.push(x)));
-    String(op.extras || '').split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).forEach(x => {
-      if (colunaSQL(x)) colunas.push(x); else avisos.push('Coluna adicional ignorada (nome inválido): ' + x);
+    const pedidas = (op.colunas && op.colunas.length ? op.colunas : ['SubscriberKey', 'NBP_ADS_FLAG AS Flag_Superabordagem', 'GETDATE() AS Data_Entrada']);
+    const fim = [], meio = [];
+    let temChave = false;
+    pedidas.forEach(x => {
+      const sql = colunaSQL(x);
+      if (!sql) { avisos.push('Coluna ignorada (nome inválido): ' + x); return; }
+      if (/^DE1\.SubscriberKey$/i.test(sql)) { temChave = true; return; }
+      if (/AS (Flag_Superabordagem|Data_Entrada)$/i.test(sql)) fim.push(sql); else meio.push(sql);
     });
-    colunas.push('NBP_ADS_FLAG AS Flag_Superabordagem');
     const vistas = new Set();
-    const select = colunas.map(colunaSQL).filter(c => { const k = c.toLowerCase(); if (vistas.has(k)) return false; vistas.add(k); return true; });
-    select.push('GETDATE() AS Data_Entrada');
+    const select = ['DE1.SubscriberKey', ...meio, ...fim].filter(c => { const k = c.toLowerCase(); if (vistas.has(k)) return false; vistas.add(k); return true; });
+    if (!temChave && op.colunas && op.colunas.length) avisos.push('SubscriberKey é obrigatório e foi incluído.');
 
     const filtros = [...new Set(cs.map(c => FILTRO[c]))];
     const top = String(op.top || '').replace(/\D/g, '');
@@ -149,12 +213,11 @@
     if (dias > 0 && b) sql += '\n    AND NOT EXISTS (\n        SELECT DE2.SubscriberKey\n        FROM [' + b + '_historico] DE2\n        WHERE DE2.SubscriberKey = DE1.SubscriberKey\n            AND CONVERT(DATE, DE2.Data_Entrada, 23) > DATEADD(DAY, -' + dias + ', GETDATE())\n    )';
 
     if (filtros.length > 1) avisos.push('Jornada multicanal: o filtro de contato usa OU entre os canais. O opt-in de cada canal é validado nos Decision Splits da jornada.');
-    if (cs.includes('Push')) avisos.push('Push: Phone_PUSH vem de Contract_Id_Minha_Claro_Movel. Confira o formato (com ou sem 55) antes de ativar.');
     if (dias === 0) avisos.push('Sem quarentena: o cliente pode ser reimpactado a cada execução.');
 
     const historico = b ? 'SELECT *\nFROM [' + b + '_disparo]' : '';
     return { disparo: sql, historico, avisos, colunas: select };
   }
 
-  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, SUFIXO };
+  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO };
 })(typeof window !== 'undefined' ? window : globalThis);
