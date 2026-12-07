@@ -14,7 +14,8 @@ Abra o `index.html` no Chrome ou no Edge, ou acesse a página publicada. Não h�
 3. **Nomes**: os nomes de cada peça vêm na ordem de construção. Ao copiar, pelo botão ou com Ctrl+C, a etapa ganha o ✓.
 4. **Segmento e queries**: informe o nome da segmentação de origem (vem preenchido quando o DBM o citou no comentário),
    escolha os campos da DE de disparo e copie as queries de disparo e de histórico.
-5. **Copy**: valide os textos de cada canal contra as regras.
+5. **Canais**: escolha o tipo de atividade (nativa ou Custom), valide a copy (limites, acentos, sintaxe e existência das variáveis),
+   siga o passo a passo de configuração e copie os trechos obrigatórios do e-mail (tracking e footer).
 6. **Checklist**: acompanhe a construção, o teste e a ativação, com notas por item.
 
 Os dados ficam no armazenamento local do navegador. Use **Backup** para baixar um JSON e **Restaurar** para recuperá-lo.
@@ -48,6 +49,11 @@ Os selos "entregue" e "não listado" cruzam cada campo com as colunas que o DBM 
 O extrator detecta a grade da tabela do Briefing Unificado, recorta cada célula e lê o texto pela camada de texto do PDF ou,
 sem ela, por OCR em português (Tesseract.js) restrito à célula, o que leva cerca de 35 s por OS. Ele recompõe a taxonomia,
 corrige e-mails lidos com erro e extrai do comentário do DBM o segmento de entrada, a pasta, o volume e as colunas.
+
+## Credenciais
+
+O app **não** guarda nem exibe credenciais do APIGee (Key, Secret, App). Elas devem ficar no cofre de senhas da equipe.
+Não as coloque em `conteudo.js`, em issues ou em PRs: este repositório é público.
 
 ## Dados e LGPD
 

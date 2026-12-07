@@ -3,7 +3,8 @@
  * checklist de construção e regras de copy por canal.
  * Edite aqui para mudar textos e regras sem mexer na lógica do app (app.js).
  * Fontes: Manual Completo de Construção de Jornadas, Regras de Copys para Canais,
- * Documentação do Fluxo Hike, Checklist de Ativação e vídeos de treinamento.
+ * Documentação do Fluxo Hike, Checklist de Ativação, Colinha MKT Cloud e vídeos de treinamento.
+ * Credenciais (Key/Secret do APIGee) NUNCA devem ser colocadas aqui: o repositório é compartilhado.
  */
 (function (global) {
   'use strict';
@@ -69,6 +70,9 @@
       'Decision Splits com Journey Data (estado na entrada) ou Contact Data (tempo real, para conversão e saída) conforme a regra.',
       'Wait by Attribute (Contact Data › 00000_WAIT › SubscriberKey › WAIT, D0 a D30) e, se preciso, Decision Split de dia da semana.',
       'Botão Validate sem erros e no máximo 200 atividades.',
+      'Descrição da jornada preenchida no Journey Builder.',
+      'Criativos e textos inseridos em cada atividade de canal.',
+      'Nenhum disparo no fim de semana (Wait by Attribute com dias úteis).',
     ]],
     ['Por canal', []],
     ['Teste e homologação', [
@@ -84,6 +88,7 @@
       'Confirmação do SMIT registrada.',
       'Automação: Schedule às 03:45, Weekdays, End Date igual ao encerramento do Hike, Save e Activate.',
       'Ticket do Hike finalizado.',
+      'Evidências dos testes enviadas ao solicitante antes do pedido de ativação.',
     ]],
   ];
 
@@ -106,16 +111,16 @@
       if (SEM_ACENTO.test(v.texto || '')) r.push(['erro', 'Tem acento ou cedilha: o SMS muda de codificação e pode ser cobrado em dobro.']);
       if (EMOJI.test(v.texto || '')) r.push(['erro', 'Tem emoji: não use no SMS.']);
       if ((v.texto || '') && !/https?:\/\/|\bclaro\.|acesse|ligue|responda|toque|clique/i.test(v.texto)) r.push(['aviso', 'Não encontrei uma chamada para ação (link, "acesse", "ligue"…).']);
-      return r; }, dica: 'Até 160 caracteres, sem acento, emoji ou caractere especial. Variáveis nativas: %%FirstName%%.' },
+      return r; }, dica: 'Até 160 caracteres, sem acento, emoji ou caractere especial.' },
     RCS: { partes: [['titulo', 'Título (opcional)', { max: 30 }], ['texto', 'Texto', { max: 200, linhas: 4 }], ['botao', 'Texto do botão (opcional)', { max: 25 }], ['url', 'URL do botão', { mono: true }]], regras: (v) => {
       const r = [];
       if (v.botao && !v.url) r.push(['erro', 'Botão sem URL: o cliente clica e nada acontece.']);
       if (v.url && !/^https:\/\/\S+\.\S+/.test(v.url)) r.push(['erro', 'A URL do botão precisa ser completa, com https://.']);
       return r; }, dica: 'Texto simples ou card único: até 200 caracteres no texto e 30 no título. Carrossel: até 160 por card. Acento e emoji permitidos.' },
-    Push: { partes: [['titulo', 'Título', { max: 30 }], ['texto', 'Corpo', { alerta: 100, max: 500, linhas: 3 }], ['acao', 'Ação do clique (URL, OPEN_APP ou DEEP_LINK)', { mono: true }]], regras: (v) => {
+    Push: { partes: [['titulo', 'Título', { alerta: 30, max: 150 }], ['texto', 'Corpo', { alerta: 100, max: 500, linhas: 3 }], ['acao', 'Ação do clique (URL, OPEN_APP ou DEEP_LINK)', { mono: true }]], regras: (v) => {
       const r = [];
       if (!v.titulo && v.texto) r.push(['aviso', 'Sem título: coloque o objetivo logo no título.']);
-      return r; }, dica: 'Título até 30 caracteres. Corpo acima de 100 caracteres é cortado no banner da tela de bloqueio.' },
+      return r; }, dica: 'Título: recomendado até 30 caracteres (a Custom aceita 150). Corpo: até 500, mas acima de 100 é cortado no banner da tela de bloqueio.' },
     'E-mail': { partes: [['assunto', 'Assunto', { min: 30, alerta: 50, linhas: 1 }], ['texto', 'Corpo (texto principal)', { linhas: 6, palavras: 200 }]], regras: (v) => {
       const r = [];
       if ((v.assunto || '').length > 0 && (v.assunto || '').length < 30) r.push(['aviso', 'Assunto curto: a referência é de 30 a 50 caracteres.']);
@@ -133,5 +138,122 @@
   };
   const REGRA_LINK = (texto) => /http:\/\//i.test(texto) ? [['erro', 'Link com http://: use https://.']] : [];
 
-  global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK };
+
+  // Tipo de atividade por canal. Nativo usa %%Campo%%; Custom usa <<Campo>> e credenciais do APIGee.
+  const TIPOS_CANAL = { SMS: ['nativo', 'custom'], 'E-mail': ['nativo', 'custom'], WhatsApp: ['nativo'], RCS: ['custom'], Push: ['custom'], WibPush: ['custom'] };
+  const TIPO_PADRAO = { SMS: 'nativo', 'E-mail': 'nativo', WhatsApp: 'nativo', RCS: 'custom', Push: 'custom', WibPush: 'custom' };
+
+  // Passo a passo de configuração (Colinha MKT Cloud, manual e vídeos). Credenciais NÃO ficam aqui.
+  const CREDENCIAIS = 'Credenciais do disparo: Chave do Token (Key), Senha do Token (Secret) e Nome do app do APIGee do centro de custo, mais o número da Campanha. Consulte-as no cofre da equipe; nunca cole credenciais no app, no Hike ou em e-mails.';
+  const GUIA = {
+    'SMS/nativo': [
+      'Select Message (se já existir) ou New Message. Nome: taxonomia + _SMS_1.',
+      'Message Definition: BR. Message Configuration: SHORTCODE.',
+      'Delivery Options: SUBSCRIBE ALL CONTACTS TO A KEYWORD › STRESSTEST › marcar Opt In.',
+      'Use custom settings for this message › blockout window das 8:00 PM às 9:00 AM.',
+      'Antes do SMS, Decision Split por Journey Data › Operadora_SMS: equal CELULAR CLAROMOVEL › shortcode 6885; equal CELULAR CONCORRENCIA › 29656 (só com verba no centro de custo); nulo › descartar.',
+    ],
+    'SMS/custom': [
+      'Arrastar Custom SMS. ' + CREDENCIAIS,
+      'Destinatário: FormattedE164PhoneNumber (55 + DDD + número). Tipo de destinatário: apenas clientes Claro. Tipo de SMS: Comum. Claro ID: SubscriberKey.',
+      'Mensagem: até 160 caracteres, variáveis no formato <<Campo>>.',
+      'Regras: horário (padrão Anatel 9h–21h), retentativas (0 = só hoje, 1 = até D+1, 2 = até D+2), data de expiração, tipo de disparo (Recorrente, Prioritário ou Emergencial) e callback.',
+    ],
+    'RCS/custom': [
+      'Antes do RCS, Decision Split pela flag de RCS habilitado (RCS_Communication = 1). Se falso, desviar para SMS ou Push, ou sair.',
+      'Arrastar Custom RCS. ' + CREDENCIAIS,
+      'Destinatário: FormattedE164PhoneNumber. Claro ID: SubscriberKey.',
+      'Formatos: texto com ou sem botão (URL https completa ou discagem 0800), imagem ou vídeo (URL pública), card único (imagem, título, descrição, botão) ou carrossel (2 a 10 cards, tamanho pequeno ou médio).',
+      'Regras: horário (9h–21h), retentativas (0 a 2) e expiração. Callback: veja os nomes de callback no passo Nomes.',
+    ],
+    'Push/custom': [
+      'Antes do Push, Decision Split pelo opt-in do app (Optin_MCM = 1 no Minha Claro Móvel; Optin_MCR = 1 no Residencial). Sem push: outro canal ou fim.',
+      'Arrastar a Custom Push do app (Móvel, Residencial ou Pay). ' + CREDENCIAIS,
+      'Destinatário: Phone_PUSH, sem DDI (DDD + número, ex.: 11987654321). Claro ID: SubscriberKey.',
+      'Título (até 150; ideal 30), corpo (até 500; ideal 100), imagem opcional (banner público) e evento de clique: URL, OPEN_APP ou DEEP_LINK.',
+      'Regras: horário, retentativas (0 a 2) e expiração.',
+    ],
+    'WibPush/custom': [
+      'Só clientes Claro com Android e opt-in de WibPush do CDP. TemplateCode pedido e aprovado pela iMusica.',
+      'Nome da atividade: taxonomia + _WIB. ' + CREDENCIAIS,
+      'Destinatário: Wibpush_Phone_Number (DDD + número, sem 55). Claro ID: SubscriberKey. Código do modelo: templateCode da iMusica.',
+      'Texto estático, sem variáveis, acentos, aspas, cedilha ou emoji. Botões fixos OK e Cancelar. Janela 9h–21h.',
+    ],
+    'WhatsApp/nativo': [
+      'Pedir o template por e-mail ao responsável de WhatsApp da Claro (contatos na Colinha), no modelo de solicitação: taxonomia, corpo, variáveis com exemplo, rodapé com "envie sair", botão e URL.',
+      'Message Definition: Select Message › Template Message › Browse › pesquisar pela OS › conferir o sufixo do template › idioma português (Brasil) › variáveis (ex.: %%FirstName%%) › variável da URL › nome com a taxonomia.',
+      'Message Configuration: Sender Profile com número final 5049 › campo FormattedE164PhoneNumber.',
+      'Aquecer o template com volumes crescentes e acompanhar a saúde do número e do template no Portal Martech.',
+    ],
+    'E-mail/nativo': [
+      'Selecionar um e-mail já criado ou criar um HTML com o nome da taxonomia + _EML_1.',
+      'No código-fonte, colocar a tag de tracking logo acima de <head> e o footer padrão obrigatório no fim da tabela (trechos abaixo).',
+      'Assunto de 30 a 50 caracteres › Preview and Test com a DE de entrada › teste de produção.',
+      'Message Configuration: selecionar o Sender Profile.',
+      'Segundo e-mail na régua: Engagement Split antes dele (Message Metrics › Bounces).',
+      'Einstein: STO imediatamente antes do envio (janela de 24 Hours); Frequency Split para desviar saturados; Scoring Split por persona ou probabilidade (detalhes abaixo).',
+    ],
+    'E-mail/custom': [
+      'Pedir o templateCode à equipe técnica com o HTML, o centro de custo pagador, o assunto e o remetente (geralmente relacionamento@minhaclaro.com.br).',
+      'Nome da atividade: taxonomia + _EML. ' + CREDENCIAIS,
+      'Destinatário: EmailAddress. Claro ID: SubscriberKey. Código do modelo: templateCode.',
+      'Com parâmetros: inserir os campos na mesma ordem do template, ex.: <<EmailAddress>>, <<FirstName>>.',
+      'Regras: janela de horário, retentativas (mínimo 1) e expiração. Callback de e-mail: nomes no passo Nomes; filtro eventtype equal Clique ou Leitura, ou event equal à URL do botão.',
+    ],
+  };
+
+  const EINSTEIN = [
+    ['Einstein STO', 'Segura cada e-mail nativo até o horário em que o cliente mais abre. Fica imediatamente antes do e-mail; janela recomendada de 24 Hours (há 4h, 12h, 48h, 72h, 7 dias ou Custom). Sem histórico, envia no fim da janela.'],
+    ['Einstein Frequency Split', 'Antes do e-mail, separa por saturação: Under-saturated e On Target seguem para o e-mail; Almost Saturated vai para canais de menor atrito; Saturated vai obrigatoriamente para Push, RCS ou SMS, ou sai.'],
+    ['Einstein Scoring Split', 'Antes do e-mail nativo, divide por persona (Loyalists, Selective Subscribers, Window Shoppers, Winback/Dormant) ou por probabilidade de abertura, clique, descadastro ou conversão. Dormant deve ir para Push ou RCS.'],
+  ];
+
+  // Trechos para copiar (com check) por canal/tipo.
+  const TRECHOS = {
+    'E-mail/nativo': [
+      { id: 'snip_eml_tracking', nome: 'Tag de tracking (logo acima de <head>)', valor: '<custom name="opencounter" type="tracking" />' },
+      { id: 'snip_eml_footer', nome: 'Footer padrão obrigatório (fim da tabela)', valor: [
+        '<!-- INÍCIO DE FOOTER PADRÃO OBRIGATÓRIO -->',
+        '<table border="0" align="center" width="100%" cellpadding="0" cellspacing="0" class="responsive-table" style="max-width: 700px; min-width: 600px; border-collapse: collapse;">',
+        '    <tr>',
+        '        <td align="center" valign="middle">',
+        '            <table width="100%" bgcolor="#FFFFFF" border="0" cellspacing="0" cellpadding="5" align="center" class="responsive-table">',
+        '                <tr>',
+        '                    <td style="padding-top: 0px; padding-bottom:10px; font-family: \'AMX-Regular\', Arial, Helvetica, sans-serif; color:#444; font-size: 11px; line-height: 1.25; text-align: center;">',
+        '                        Este e-mail foi enviado por:',
+        '                        <b>%%Member_Busname%%</b><br>%%Member_Addr%% %%Member_City%%, %%Member_State%%,',
+        '                        %%Member_PostalCode%%, %%Member_Country%%<br>',
+        '                    </td>',
+        '                </tr>',
+        '            </table>',
+        '            <table width="100%" bgcolor="#FFFFFF" border="0" cellspacing="0" cellpadding="5" align="center" class="responsive-table">',
+        '                <tr>',
+        '                    <td style="padding-top: 0px; padding-bottom:10px; font-family: \'AMX-Regular\', Arial, Helvetica, sans-serif; color:#444; font-size: 11px; line-height: 1.25; text-align: center;">',
+        '                        <a href="%%unsub_center_url%%" alias="Unsubscribe" style="color: #444;">Descadastrar</a>',
+        '                    </td>',
+        '                    <td style="padding-top: 0px; padding-bottom:10px; font-family: \'AMX-Regular\', Arial, Helvetica, sans-serif; color:#444; font-size: 11px; line-height: 1.25; text-align: center;">',
+        '                        <a href="%%unsub_center_url%%" alias="Unsubscribe" style="color: #444;">Unsubscribe</a>',
+        '                    </td>',
+        '                </tr>',
+        '            </table>',
+        '        </td>',
+        '    </tr>',
+        '</table>',
+        '<!-- FIM DE FOOTER PADRÃO OBRIGATÓRIO -->',
+      ].join('\n') },
+    ],
+  };
+
+  // Variáveis de sistema do Marketing Cloud que não são colunas da DE.
+  const VARIAVEIS_SISTEMA = /^(unsub_center_url|Member_\w+|emailaddr|subscriberkey|_subscriberkey|view_email_url|profile_center_url)$/i;
+
+  // Links padrão (editáveis por pessoa no app; ficam só no navegador).
+  const LINKS = [
+    ['Hike', 'https://dtm-claro.inpaas.com/#!/home'],
+    ['Marketing Cloud', 'https://mc.s11.exacttarget.com/cloud/#app/Marketing%20Cloud%20Dashboard/?ks=ks'],
+    ['Portal Martech: vídeos tutoriais', 'https://corpclarobr.sharepoint.com/sites/PortalMartech/SitePages/V%C3%ADdeos-Tutoriais-Martech.aspx'],
+    ['Portal Martech: Journey Builder e Custom Activity', 'https://corpclarobr.sharepoint.com/sites/PortalMartech/SitePages/Journey%20Builder%20e%20Custom%20Activity.aspx'],
+  ];
+
+  global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS };
 })(window);
