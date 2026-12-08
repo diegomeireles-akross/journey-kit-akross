@@ -262,6 +262,62 @@ dl.einstein dd { margin: 0; color: var(--ink-2); }
 .links a:hover { background: var(--sunken); color: var(--ink); }
 .links textarea { width: 100%; font-family: var(--mono); font-size: 11.5px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); }
 
+/* Orientação por etapa */
+.guia-etapa { display: grid; grid-template-columns: minmax(170px, auto) minmax(0, 1fr); gap: 4px 18px; align-items: baseline; padding: 12px 16px; margin: 0 0 22px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--petrol); }
+.guia-etapa > div { display: grid; }
+.guia-etapa .guia-rot { font-size: 12px; color: var(--ink-3); }
+.guia-etapa b { font-weight: 600; }
+.guia-etapa p { margin: 0; color: var(--ink-2); }
+.guia-etapa .guia-espera { grid-column: 2; color: var(--warn); font-size: 13px; }
+.guia-etapa.fase-revisar, .guia-etapa.fase-aguardar { border-left-color: var(--warn); }
+.guia-etapa.fase-ativar, .guia-etapa.fase-encerrada { border-left-color: var(--done); }
+.step.espera { color: var(--ink-3); }
+.step.espera .cnt { color: var(--warn); }
+details.modelo > summary, details.conferir > summary { cursor: pointer; font-weight: 600; }
+details.conferir { margin-top: 14px; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: var(--radius); }
+details.conferir textarea { width: 100%; margin-top: 6px; padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); }
+details.conferir p { margin: 8px 0 0; }
+.extras { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.chip-add { cursor: pointer; font-family: var(--mono); }
+.chip-add:hover { border-color: var(--petrol); color: var(--petrol); }
+.tag.tag-erro { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: var(--danger-soft); }
+
+/* Fila */
+.fila + .fila, .fila-fim { margin-top: 28px; }
+.fila h2 { font-size: 16px; margin: 0; display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.fila > .hint { display: block; margin: 2px 0 10px; }
+.fila-fim > summary { cursor: pointer; font-weight: 600; display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.lista .tit-os { font-weight: 500; }
+.lista .prox { font-weight: 500; color: var(--petrol); }
+.lista td.urgente { color: var(--danger); font-weight: 600; }
+
+/* Ativação */
+ul.pre { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+ul.pre li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 12px; border-top: 1px solid var(--line); }
+ul.pre li:first-child { border-top: 0; }
+ul.pre .ico { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; }
+ul.pre li.ok .ico { background: var(--done); }
+ul.pre li.falta .ico { background: var(--danger); }
+ul.pre li.atencao .ico { background: var(--warn); }
+ul.pre li.ok > span:nth-child(2) { color: var(--ink-2); }
+ul.pre a { font-size: 13px; font-weight: 500; }
+.prints { display: grid; gap: 10px; }
+.print-canal { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; }
+.print-canal .lab { display: flex; align-items: center; gap: 10px; }
+.print-canal .lab .hint { margin-right: auto; }
+.thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.thumbs:empty { display: none; }
+.thumbs img { height: 120px; border-radius: 6px; border: 1px solid var(--line); }
+label.exit { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+label.exit input { accent-color: var(--petrol); width: 16px; height: 16px; }
+table.final td { cursor: default; }
+table.final tr { cursor: default; }
+table.final .resp { width: 150px; white-space: nowrap; }
+table.final select { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--surface); font-weight: 600; }
+table.final select.sim { color: var(--done); }
+table.final select.nao { color: var(--danger); }
+table.final .hint { margin-left: 8px; }
+
 /* Checklist */
 .chk-sec + .chk-sec { margin-top: 22px; }
 .chk-sec h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; }
@@ -327,6 +383,8 @@ table.lista { width: 100%; border-collapse: collapse; background: var(--surface)
   .regras { position: static; }
 }
 @media (max-width: 760px) {
+  .guia-etapa { grid-template-columns: 1fr; }
+  .guia-etapa .guia-espera { grid-column: 1; }
   .shell { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .os-nav { max-height: 220px; }

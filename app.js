@@ -11,7 +11,7 @@
   const STORE = 'akross_jornadas_v1';
   const PASSOS = [
     ['briefing', 'Briefing'], ['nomes', 'Nomes'], ['queries', 'Segmento e queries'],
-    ['copy', 'Canais'], ['checklist', 'Checklist'], ['historico', 'Histórico'],
+    ['copy', 'Canais'], ['checklist', 'Checklist'], ['ativacao', 'Ativação'], ['historico', 'Histórico'],
   ];
   const ICONE_OK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -85,14 +85,21 @@
   // --------------------------------------------------------- cálculos da OS
   const tipoDe = (o, c) => (C.TIPOS_CANAL[c] || []).includes(o.tipos[c]) ? o.tipos[c] : C.TIPO_PADRAO[c];
   function nomesDaOS(o) { return G.taxonomias(o.taxonomy, o.channels, o.messages, { numero: o.number, centroCusto: o.cost, tipos: Object.fromEntries((o.channels || []).map(c => [c, tipoDe(o, c)])) }); }
+  const guiaEtapa = (o) => C.GUIA_ETAPA[o.stage] || C.GUIA_ETAPA[C.ETAPAS[0]];
   function camposDaOS(o) {
-    return G.campos({ canais: o.channels, tipoPessoa: o.personType, escolhas: o.query.campos || {}, personalizados: o.query.personalizados || [], colunasEntregues: o.segment.columns });
+    return G.campos({ canais: o.channels, tipoPessoa: o.personType, escolhas: o.query.campos || {}, personalizados: o.query.personalizados || [], colunasEntregues: o.segment.columns, camposReais: o.segment.camposReais || [] });
   }
   function queriesDaOS(o) {
     if (!o.query.topManual) o.query.top = G.sugerirTop(o.segment.total).top;
     if (o.query.quarentena === undefined || o.query.quarentena === '') o.query.quarentena = 7;
     const colunas = camposDaOS(o).filter(c => c.marcado).map(c => c.expr);
-    return G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: o.query.top, quarentena: o.query.quarentena, numero: o.number });
+    const q = G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: o.query.top, quarentena: o.query.quarentena, numero: o.number });
+    const faltam = camposInexistentes(o);
+    if (q.disparo && faltam.length) q.avisos.unshift('ERRO: estes campos marcados não existem no segmento e a query vai falhar: ' + faltam.join(', ') + '. Desmarque ou corrija o nome.');
+    return q;
+  }
+  function camposInexistentes(o) {
+    return camposDaOS(o).filter(c => c.marcado && c.noSegmento === false).map(c => G.colunaOrigem(c.expr));
   }
   function itensQuery(o, q) {
     const b = G.base(o.taxonomy);
@@ -193,6 +200,8 @@
     if (o.extraColumns && /N\/A/i.test(o.extraColumns) && cs.length) aten.push('Colunas adicionais = N/A: confirme se a jornada não precisa de variáveis.');
     if (!tem(o.segment.entry)) aten.push('Segmento ainda não entregue pelo DBM (nome da DE de entrada).');
     else if (!tem(o.segment.columns)) aten.push('O DBM não listou as colunas entregues: confira no segmento antes de rodar a query.');
+    const inexist = tem(o.segment.entry) ? camposInexistentes(o) : [];
+    if (inexist.length) bloq.push('Campos marcados que não existem no segmento: ' + inexist.join(', ') + '. A query de disparo vai falhar.');
     if (cs.includes('RCS') && tem(o.segment.columns) && !/rcs/i.test(colunas)) aten.push('RCS: a flag de RCS habilitado não aparece nas colunas entregues.');
     if (cs.includes('Push') && tem(o.segment.columns) && !/opt.?in|mcm|mcr/i.test(colunas)) aten.push('Push: o opt-in do aplicativo não aparece nas colunas entregues.');
     if (cs.includes('E-mail') && tem(o.segment.columns) && !/e.?mail/i.test(colunas)) aten.push('E-mail: a coluna de e-mail não aparece nas colunas entregues.');
@@ -256,6 +265,33 @@
       '<div class="barra' + (importando.pct != null ? ' det' : '') + '"><i' + (importando.pct != null ? ' style="width:' + importando.pct + '%"' : '') + '></i></div>' +
       '<span class="hint">O arquivo é lido neste navegador e não é enviado a nenhum serviço.</span></div>';
   }
+  // Próximo passo concreto de uma OS e o grupo da fila: agir | aguardar | encerrada.
+  function proximoPasso(o) {
+    const g = guiaEtapa(o), p = progresso(o), d = diagnostico(o);
+    const cs = o.channels || [];
+    if (g.fase === 'encerrada') return { grupo: 'encerrada', texto: o.stage === 'Cancelada' ? 'Cancelada' : 'Em produção', passo: 'historico' };
+    if (!o.revisado) return { grupo: 'agir', texto: 'Revisar o briefing' + (d.bloq.length ? ' (' + d.bloq.length + (d.bloq.length > 1 ? ' bloqueantes)' : ' bloqueante)') : ''), passo: 'briefing' };
+    if (g.fase === 'revisar') return textoRetorno(o) && !marcado(o, 'retorno_solicitante', textoRetorno(o))
+      ? { grupo: 'agir', texto: 'Mandar o retorno ao solicitante', passo: 'briefing' }
+      : { grupo: 'aguardar', texto: 'Aguardar o solicitante enviar para aprovação', passo: 'briefing' };
+    if (g.fase === 'aguardar') return { grupo: 'aguardar', texto: 'Aguardar: ' + o.stage, passo: 'briefing' };
+    if (!g.espera.includes('nomes') && p.nomes.t && p.nomes.f < p.nomes.t) return { grupo: 'agir', texto: 'Criar as peças e copiar os nomes (' + p.nomes.f + '/' + p.nomes.t + ')', passo: 'nomes' };
+    const erroCopy = cs.find(c => copyVazia(o, c) || problemasCopy(o, c).some(r => r[0] === 'erro'));
+    if (!tem(o.segment.entry)) return erroCopy ? { grupo: 'agir', texto: 'Resolver a copy de ' + erroCopy, passo: 'copy' } : { grupo: 'aguardar', texto: 'Aguardar o segmento do DBM', passo: 'queries' };
+    if (camposInexistentes(o).length) return { grupo: 'agir', texto: 'Corrigir campos que não existem no segmento', passo: 'queries' };
+    if (p.queries.f < p.queries.t) return { grupo: 'agir', texto: 'Gerar e copiar as queries (' + p.queries.f + '/' + p.queries.t + ')', passo: 'queries' };
+    if (erroCopy) return { grupo: 'agir', texto: 'Resolver a copy de ' + erroCopy, passo: 'copy' };
+    if (p.checklist.f < p.checklist.t && g.fase !== 'ativar') return { grupo: 'agir', texto: 'Avançar o checklist (' + p.checklist.f + '/' + p.checklist.t + ')', passo: 'checklist' };
+    if (o.stage === 'Produção') return { grupo: 'agir', texto: 'Agendar e ativar a automação', passo: 'ativacao' };
+    return { grupo: 'agir', texto: 'Montar o pacote de ativação', passo: 'ativacao' };
+  }
+  function prazoInicio(o) {
+    const d = parseData(o.start); if (!d) return { txt: '—', cls: '' };
+    const dias = Math.round((d - new Date(new Date().toDateString())) / 864e5);
+    const txt = d.toLocaleDateString('pt-BR') + ' · ' + (dias === 0 ? 'hoje' : dias > 0 ? 'em ' + dias + (dias > 1 ? ' dias' : ' dia') : 'há ' + (-dias) + (dias < -1 ? ' dias' : ' dia'));
+    return { txt, cls: dias <= 3 && !['Produção', 'Ativação Nova Versão / Finalização', 'Cancelada'].includes(o.stage) ? 'urgente' : '' };
+  }
+
   function renderHome() {
     document.title = 'Jornadas Akross';
     const os = data.os;
@@ -270,20 +306,28 @@
           '<p class="hint" style="margin-top:8px">Dica: no Hike, use Imprimir › Salvar como PDF do Chrome. A leitura fica instantânea e sem OCR.</p>') + '</div>';
     let corpo = '';
     if (os.length) {
-      corpo = '<p class="stats"><span><b>' + abertas.length + '</b>em andamento</span><span><b>' + (os.length - abertas.length) + '</b>encerradas</span><span><b>' + os.length + '</b>no total</span></p>' +
-        '<div class="filtros"><select id="fEtapa" aria-label="Filtrar por etapa"><option value="">Todas as etapas</option>' + C.ETAPAS.map(e => '<option' + (filtros.etapa === e ? ' selected' : '') + '>' + esc(e) + '</option>').join('') + '</select>' +
+      const itens = lista.map(o => ({ o, n: proximoPasso(o), pz: prazoInicio(o), pct: progresso(o).pct }));
+      const porPrazo = (a, b) => (parseData(a.o.start) || 8.64e15) - (parseData(b.o.start) || 8.64e15) || String(b.o.updated || '').localeCompare(String(a.o.updated || ''));
+      const linha = ({ o, n, pz, pct }) => '<tr data-id="' + esc(o.id) + '" data-passo="' + n.passo + '" tabindex="0"><td class="num">' + esc(o.number || '—') + '</td><td><div class="tit-os">' + esc(o.title || 'Sem título') + '</div><div class="hint">' + esc(o.stage || '—') + ' · ' + (o.channels || []).join(', ') + '</div></td>' +
+        '<td class="prox">' + esc(n.texto) + '</td><td class="col-opc ' + pz.cls + '">' + esc(pz.txt) + '</td><td><span class="prog"><i><b style="width:' + pct + '%"></b></i>' + pct + '%</span></td></tr>';
+      const tabela = (titulo, desc, xs) => xs.length ? '<section class="fila">' + (titulo ? '<h2>' + titulo + ' <span class="pill">' + xs.length + '</span></h2><p class="hint">' + desc + '</p>' : '') +
+        '<table class="lista"><thead><tr><th>Hike</th><th>OS</th><th>Próximo passo</th><th class="col-opc">Início</th><th>Progresso</th></tr></thead><tbody>' + xs.sort(porPrazo).map(linha).join('') + '</tbody></table></section>' : '';
+      const agir = itens.filter(i => i.n.grupo === 'agir'), aguardar = itens.filter(i => i.n.grupo === 'aguardar'), fim = itens.filter(i => i.n.grupo === 'encerrada');
+      corpo = '<div class="filtros"><select id="fEtapa" aria-label="Filtrar por etapa"><option value="">Todas as etapas</option>' + C.ETAPAS.map(e => '<option' + (filtros.etapa === e ? ' selected' : '') + '>' + esc(e) + '</option>').join('') + '</select>' +
         '<select id="fCanal" aria-label="Filtrar por canal"><option value="">Todos os canais</option>' + C.CANAIS.map(c => '<option' + (filtros.canal === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
-        (lista.length ? '<table class="lista"><thead><tr><th>Hike</th><th>Título</th><th class="col-opc">Canais</th><th class="col-opc">Etapa</th><th>Progresso</th><th class="col-opc">Atualizada</th></tr></thead><tbody>' +
-          lista.map(o => { const p = progresso(o); return '<tr data-id="' + esc(o.id) + '" tabindex="0"><td class="num">' + esc(o.number || '—') + '</td><td>' + esc(o.title || 'Sem título') + '</td><td class="col-opc">' + (o.channels || []).map(c => '<span class="chip">' + esc(c) + '</span>').join(' ') + '</td><td class="col-opc">' + esc(o.stage || '—') + '</td><td><span class="prog"><i><b style="width:' + p.pct + '%"></b></i>' + p.pct + '%</span></td><td class="col-opc muted">' + (o.updated ? dataHora(o.updated) : '—') + '</td></tr>'; }).join('') +
-          '</tbody></table>' : '<p class="muted">Nenhuma OS com esses filtros.</p>');
+        (itens.length ? tabela('Agir agora', 'O próximo passo depende de você. Início mais próximo primeiro.', agir) +
+          tabela('Aguardando outra área', 'Aprovação, segmento do DBM ou peças do negócio.', aguardar) +
+          (fim.length ? '<details class="fila-fim"><summary>Encerradas <span class="pill">' + fim.length + '</span></summary>' + tabela('', '', fim) + '</details>' : '')
+          : '<p class="muted">Nenhuma OS com esses filtros.</p>');
     }
-    $('#main').innerHTML = '<div class="home"><h1>Ordens de serviço</h1><p class="muted" style="margin:0 0 20px">Cada OS do Hike vira uma ficha de construção: briefing revisado, nomes copiados, queries prontas e checklist até a ativação.</p>' +
+    const nAgir = os.filter(o => proximoPasso(o).grupo === 'agir').length;
+    $('#main').innerHTML = '<div class="home"><h1>Sua fila</h1><p class="muted" style="margin:0 0 20px">' + (os.length ? nAgir + (nAgir === 1 ? ' OS pede' : ' OS pedem') + ' uma ação sua. Cada linha mostra o próximo passo; clique para ir direto a ele.' : 'Cada OS do Hike vira uma ficha de construção: briefing revisado, nomes copiados, queries prontas e checklist até a ativação.') + '</p>' +
       blocoImportando() + drop + corpo + '</div>';
     ligarDrop($('#drop'));
     $('#fEtapa')?.addEventListener('change', e => { filtros.etapa = e.target.value; renderHome(); });
     $('#fCanal')?.addEventListener('change', e => { filtros.canal = e.target.value; renderHome(); });
     $$('.lista tbody tr').forEach(tr => {
-      const abrir = () => ir('#/os/' + encodeURIComponent(tr.dataset.id) + '/briefing');
+      const abrir = () => ir('#/os/' + encodeURIComponent(tr.dataset.id) + '/' + (tr.dataset.passo || 'briefing'));
       tr.addEventListener('click', abrir);
       tr.addEventListener('keydown', e => { if (e.key === 'Enter') abrir(); });
     });
@@ -340,6 +384,7 @@
       queries: { ok: tem(o.segment.entry) && p.queries.t > 0 && p.queries.f === p.queries.t, cnt: tem(o.segment.entry) ? p.queries.f + '/' + p.queries.t : 'sem segmento' },
       copy: { ok: cs.length > 0 && !errCopy && !semCopy, cnt: errCopy ? errCopy + ' com erro' : (semCopy ? semCopy + ' sem texto' : ''), alerta: errCopy > 0 },
       checklist: { ok: p.checklist.t > 0 && p.checklist.f === p.checklist.t, cnt: p.checklist.f + '/' + p.checklist.t },
+      ativacao: (() => { const f = preChecagem(o).filter(x => x.estado === 'falta').length; return { ok: !f, cnt: f ? f + (f > 1 ? ' pendências' : ' pendência') : '' }; })(),
       historico: {},
     };
     $('#hTitulo').innerHTML = '<span class="num">' + esc(o.number || '—') + '</span>' + esc(o.title || 'OS sem título');
@@ -349,7 +394,9 @@
     $('#hRegua').innerHTML = regua(o);
     $$('#osHead [data-passo]').forEach(b => {
       const e = estado[b.dataset.passo] || {};
-      b.classList.toggle('ok', !!e.ok); b.classList.toggle('alerta', !!e.alerta);
+      const espera = !e.ok && guiaEtapa(o).espera.includes(b.dataset.passo);
+      if (espera) e.cnt = 'aguarda etapa';
+      b.classList.toggle('ok', !!e.ok); b.classList.toggle('alerta', !!e.alerta && !espera); b.classList.toggle('espera', espera);
       b.setAttribute('aria-selected', String(rota.passo === b.dataset.passo));
       const n = b.querySelector('.n'); if (n) n.textContent = e.ok ? '✓' : n.dataset.num;
       b.querySelector('.cnt').textContent = e.cnt || '';
@@ -358,9 +405,30 @@
   function atualizarCabecalho(o) { renderHead(o); renderSidebar(); }
 
   function renderPasso(o) {
-    const fn = { briefing: pBriefing, nomes: pNomes, queries: pQueries, copy: pCopy, checklist: pChecklist, historico: pHistorico }[rota.passo] || pBriefing;
-    $('#osPage').innerHTML = (importando && rota.view === 'os' ? blocoImportando() : '');
+    const fn = { briefing: pBriefing, nomes: pNomes, queries: pQueries, copy: pCopy, checklist: pChecklist, ativacao: pAtivacao, historico: pHistorico }[rota.passo] || pBriefing;
+    $('#osPage').innerHTML = (importando && rota.view === 'os' ? blocoImportando() : '') + htmlGuiaEtapa(o, rota.passo);
     const div = document.createElement('div'); $('#osPage').appendChild(div); fn(o, div);
+  }
+
+  function htmlGuiaEtapa(o, passo) {
+    const g = guiaEtapa(o);
+    if (passo === 'historico') return '';
+    const espera = g.espera.includes(passo)
+      ? '<p class="guia-espera">Este passo depende de outra etapa. ' + esc(g.motivo) + ' Dá para adiantar, mas confira tudo de novo quando a OS avançar.</p>' : '';
+    return '<div class="guia-etapa fase-' + g.fase + '" role="note"><div><span class="guia-rot">Etapa no Hike</span><b>' + esc(o.stage || C.ETAPAS[0]) + '</b></div><p>' + esc(g.agora) + '</p>' + espera + '</div>';
+  }
+
+  // Texto de retorno ao solicitante: só o que ele pode resolver no Hike.
+  const INTERNO = /segmento ainda não entregue|DBM não listou|colunas entregues|Arquitetura Martech|OCR|fora do Journey Builder|não existem no segmento|na taxonomia \(|data da taxonomia|centro de custo da taxonomia/i;
+  function textoRetorno(o) {
+    const d = diagnostico(o);
+    const bloq = d.bloq.filter(t => !INTERNO.test(t)), aten = d.aten.filter(t => !INTERNO.test(t));
+    if (!bloq.length && !aten.length) return '';
+    const nome = String(o.strategy || o.requester || '').trim().split(/\s+/)[0];
+    const etapa = o.stage === 'Escrevendo Requisito Funcional' ? '\nComo a OS ainda está em Escrevendo Requisito Funcional, dá para ajustar direto no Hike antes de enviar para aprovação.\n' : '';
+    return 'Olá' + (nome ? ', ' + nome : '') + '!\n\nRevisei a OS ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + ' e, para seguirmos sem retrabalho, preciso destes pontos:\n' +
+      (bloq.length ? '\nImpedem o desenvolvimento:\n' + bloq.map(t => '- ' + t).join('\n') + '\n' : '') +
+      (aten.length ? '\nPrecisam de confirmação:\n' + aten.map(t => '- ' + t).join('\n') + '\n' : '') + etapa + '\nObrigado!';
   }
 
   // ------------------------------------------------------- passo: briefing
@@ -386,7 +454,8 @@
     };
     const abertos = ['Identificação', 'Vigência', 'Comunicação e mensuração'];
     el.innerHTML =
-      '<section class="sec"><div class="sec-head"><div><h2>Diagnóstico da OS</h2><p>O que falta ou diverge no briefing, por gravidade.</p></div></div><div id="diag">' + htmlDiag(o) + '</div></section>' +
+      '<section class="sec"><div class="sec-head"><div><h2>Diagnóstico da OS</h2><p>O que falta ou diverge no briefing, por gravidade.</p></div></div><div id="diag">' + htmlDiag(o) + '</div><div id="retorno"></div></section>' +
+      '<section class="sec"><details class="modelo" id="modelo"><summary>Usar outra OS como modelo</summary><div id="modeloCorpo"></div></details></section>' +
       '<section class="sec"><div class="sec-head"><div><h2>Canais</h2><p>Definem as atividades, os campos da query e as regras de copy.</p></div></div>' +
       '<div class="canal-tabs" role="group" aria-label="Canais da OS">' + C.CANAIS.map(c => '<button class="canal-tab" aria-pressed="' + (o.channels || []).includes(c) + '" aria-selected="' + (o.channels || []).includes(c) + '" data-canal="' + c + '">' + esc(c) + '</button>').join('') + '</div></section>' +
       C.GRUPOS_BRIEFING.map(g => '<details class="grupo"' + (abertos.includes(g.titulo) ? ' open' : '') + '><summary>' + esc(g.titulo) +
@@ -394,17 +463,56 @@
       ((o.comments || []).length ? '<details class="grupo" open><summary>Comentários do Hike <span class="hint">' + o.comments.length + '</span></summary><div style="margin-top:8px">' +
         o.comments.map(c => '<div class="coment"><header>' + esc(c.author) + ' · ' + esc(c.date) + '</header><p>' + esc(c.text) + '</p></div>').join('') + '</div></details>' : '');
 
+    const itensRet = [];
+    const boxRet = $('#retorno', el);
+    const pintarRetorno = () => {
+      const t = textoRetorno(o);
+      itensRet.length = 0;
+      if (!t) { boxRet.innerHTML = ''; return; }
+      itensRet.push({ id: 'retorno_solicitante', nome: 'Retorno ao solicitante', valor: t, dica: 'Envie por e-mail ou como comentário no Hike. O texto acompanha o diagnóstico.' });
+      boxRet.innerHTML = '<div class="copy-list" style="margin-top:14px">' + htmlItem(o, itensRet[0], '✉', true) + '</div>';
+    };
+    pintarRetorno();
+    ligarItensDinamico(o, boxRet, () => itensRet, () => { pintarRetorno(); atualizarCabecalho(o); });
+    pintarModelo(o, el);
+    const reDiag = () => { $('#diag').innerHTML = htmlDiag(o); pintarRetorno(); atualizarCabecalho(o); };
     $$('[data-f]', el).forEach(inp => {
       inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar(); });
-      inp.addEventListener('change', () => { log(o, 'Campo editado', inp.dataset.f); salvar(); $('#diag').innerHTML = htmlDiag(o); atualizarCabecalho(o); });
+      inp.addEventListener('change', () => { log(o, 'Campo editado', inp.dataset.f); salvar(); reDiag(); });
     });
     $$('[data-canal]', el).forEach(b => b.addEventListener('click', () => {
       const c = b.dataset.canal; const on = !(o.channels || []).includes(c);
       o.channels = on ? C.CANAIS.filter(x => x === c || o.channels.includes(x)) : o.channels.filter(x => x !== c);
       log(o, 'Canais', o.channels.join(', ') || 'nenhum'); salvar();
       b.setAttribute('aria-selected', on); b.setAttribute('aria-pressed', on);
-      $('#diag').innerHTML = htmlDiag(o); atualizarCabecalho(o);
+      reDiag();
     }));
+  }
+
+  // Copia a configuração de construção de outra OS (canais, tipos, mensagens, campos da query e copy vazia).
+  function pintarModelo(o, el) {
+    const outras = data.os.filter(x => x.id !== o.id && ((x.channels || []).length || Object.keys(x.query?.campos || {}).length));
+    const box = $('#modeloCorpo', el);
+    if (!outras.length) { box.innerHTML = '<p class="hint" style="margin:10px 0 0">Ainda não há outra OS com canais configurados para usar como modelo.</p>'; return; }
+    const mesmo = (x) => (x.cost && x.cost === o.cost ? 2 : 0) + (x.product && x.product === o.product ? 1 : 0);
+    const ord = outras.slice().sort((a, b) => mesmo(b) - mesmo(a) || String(b.updated || '').localeCompare(String(a.updated || '')));
+    box.innerHTML = '<p class="hint" style="margin:10px 0 8px">Traz canais, tipo de atividade, quantidade de mensagens, campos da query, quarentena e a copy dos canais que estiverem vazios. Não mexe no briefing nem no checklist.</p>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><select id="modeloSel" style="flex:1;min-width:260px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface)">' +
+      ord.map(x => '<option value="' + esc(x.id) + '">' + esc((x.number || 's/ número') + ' · ' + (x.title || 'Sem título')) + (mesmo(x) >= 2 ? ' (mesmo centro de custo)' : '') + '</option>').join('') +
+      '</select><button class="btn btn-sm" id="modeloAplicar">Aplicar modelo</button></div>';
+    $('#modeloAplicar', el).addEventListener('click', () => {
+      const m = data.os.find(x => x.id === $('#modeloSel', el).value); if (!m) return;
+      o.channels = C.CANAIS.filter(c => (m.channels || []).includes(c) || (o.channels || []).includes(c));
+      o.tipos = Object.assign({}, m.tipos || {}, o.tipos || {});
+      o.messages = Object.assign({}, m.messages || {});
+      o.query.campos = Object.assign({}, m.query?.campos || {});
+      o.query.personalizados = [...(m.query?.personalizados || [])];
+      if (m.query?.quarentena !== undefined) o.query.quarentena = m.query.quarentena;
+      Object.entries(m.copies || {}).forEach(([c, v]) => { if (copyVazia(o, c)) o.copies[c] = Object.assign({}, v); });
+      log(o, 'Modelo aplicado', 'OS ' + (m.number || m.title || m.id)); salvar();
+      toast('Configuração da OS ' + (m.number || '') + ' aplicada.');
+      renderOS(o);
+    });
   }
 
   // ------------------------------------------------- itens copiáveis (comum)
@@ -477,7 +585,11 @@
     const seg = o.segment;
     el.innerHTML = '<section class="sec"><div class="sec-head"><div><h2>Segmentação de origem</h2><p>A DE do segmento criada pelo Data Cloud: Shared Data Extensions › Customer 360 Segments › pasta do centro de custo.</p></div></div>' +
       '<div class="grid"><div class="f largo"><label for="segEntry">Nome da segmentação</label><input id="segEntry" class="mono" spellcheck="false" value="' + esc(seg.entry || '') + '" placeholder="Cole o nome exato da DE do segmento"></div></div>' +
-      '<div id="segFonte"></div><div id="segEntrega"></div></section><div id="qDep"></div>';
+      '<div id="segFonte"></div><div id="segEntrega"></div>' +
+      '<details class="conferir"' + ((seg.camposReais || []).length ? '' : ' open') + '><summary>Conferir com os campos reais do segmento <span class="hint" id="confResumo"></span></summary>' +
+      '<p class="hint">No Marketing Cloud, abra a DE do segmento na aba Fields, selecione a tabela de campos e cole aqui. Também vale uma lista separada por vírgula.</p>' +
+      '<textarea id="segCampos" rows="4" spellcheck="false" placeholder="SubscriberKey&#9;Text&#9;254&#10;FormattedE164PhoneNumber&#9;Phone&#10;…">' + esc(seg.camposColados || '') + '</textarea><div id="confExtras"></div></details>' +
+      '</section><div id="qDep"></div>';
 
     const fonte = () => {
       $('#segFonte', el).innerHTML = seg.entry && seg.sourceComment ? '<p class="hint" style="margin:6px 0 0">Preenchido a partir do comentário de ' + esc(seg.sourceComment) + '.</p>' : '';
@@ -486,6 +598,22 @@
         (tem(seg.columns) ? '<div style="grid-column:1/-1"><span>Colunas entregues pelo DBM</span><b style="font-weight:400">' + esc(seg.columns) + '</b></div>' : '') + '</div>' : '';
     };
     fonte();
+    const conferencia = () => {
+      const reais = seg.camposReais || [];
+      $('#confResumo', el).textContent = reais.length ? reais.length + ' campos lidos' : 'ainda não conferido';
+      const noCatalogo = new Set(camposDaOS(o).map(c => G.colunaOrigem(c.expr).toLowerCase()));
+      const extras = reais.filter(c => !noCatalogo.has(c.toLowerCase()) && !/^(NBP_ADS_FLAG)$/i.test(c));
+      $('#confExtras', el).innerHTML = extras.length ? '<div class="extras"><span class="hint">Campos do segmento fora da lista. Clique para incluir na query:</span>' + extras.map(c => '<button class="chip chip-add" data-addcol="' + esc(c) + '">+ ' + esc(c) + '</button>').join('') + '</div>' : '';
+      $$('[data-addcol]', el).forEach(b => b.addEventListener('click', () => {
+        o.query.personalizados = [...new Set([...(o.query.personalizados || []), b.dataset.addcol])]; log(o, 'Campo adicionado', b.dataset.addcol); salvar(); conferencia(); desenhar(); atualizarCabecalho(o);
+      }));
+    };
+    let tc;
+    $('#segCampos', el).addEventListener('input', e => {
+      seg.camposColados = e.target.value; seg.camposReais = G.lerCamposColados(e.target.value); salvar();
+      clearTimeout(tc); tc = setTimeout(() => { conferencia(); desenhar(); atualizarCabecalho(o); }, 250);
+    });
+    $('#segCampos', el).addEventListener('change', () => { log(o, 'Campos do segmento conferidos', (seg.camposReais || []).length + ' campos'); salvar(); });
     const dep = $('#qDep', el);
     const itensQ = [];
     const desenhar = () => {
@@ -506,15 +634,17 @@
         '<div class="campos">' + secoes.map(s => '<div class="campos-sec"><h4>' + esc(s) + '</h4><div class="campo-opts">' + campos.filter(c => c.secao === s).map(c => {
           const trav = c.grupo === 'obrigatorio';
           const tags = (c.canais ? c.canais.filter(x => (o.channels || []).includes(x)).map(x => '<span class="tag canal">' + esc(x) + '</span>').join('') : '') +
-            (c.naEntrega === true && !trav ? '<span class="tag tag-ok" title="Citado nas colunas entregues pelo DBM">entregue</span>' : '') +
-            (c.naEntrega === false && c.marcado && !trav ? '<span class="tag tag-falta" title="Não aparece nas colunas listadas pelo DBM: confira no segmento">não listado</span>' : '') +
+            (c.noSegmento === true ? '<span class="tag tag-ok" title="Existe na DE do segmento">no segmento</span>' : '') +
+            (c.noSegmento === false && c.marcado ? '<span class="tag tag-erro" title="Não existe na DE do segmento: a query vai falhar">não existe no segmento</span>' : '') +
+            (c.noSegmento == null && c.naEntrega === true && !trav ? '<span class="tag tag-ok" title="Citado nas colunas entregues pelo DBM">entregue</span>' : '') +
+            (c.noSegmento == null && c.naEntrega === false && c.marcado && !trav ? '<span class="tag tag-falta" title="Não aparece nas colunas listadas pelo DBM: confira no segmento">não listado</span>' : '') +
             (c.grupo === 'padrao' && c.padrao && !c.marcado ? '<span class="tag">padrão</span>' : '');
           return '<label class="campo' + (trav ? ' trav' : '') + '"><input type="checkbox" data-campo-q="' + esc(c.id) + '"' + (c.marcado ? ' checked' : '') + (trav ? ' disabled' : '') + '>' +
             '<span class="cn">' + esc(c.expr.replace(/\s+AS\s+/i, ' → ')) + tags + '</span><span class="cd">' + esc(c.desc) + '</span></label>';
         }).join('') + '</div></div>').join('') +
         '<div class="add-col"><input id="novaCol" placeholder="Outra coluna do segmento (ex.: Valor_Fatura ou Coluna AS Apelido)" spellcheck="false"><button class="btn btn-sm" id="addCol">Adicionar</button></div></div></section>' +
         '<section class="sec"><div class="sec-head"><div><h2>Queries</h2><p>Copie para o Query Studio. Mudar campos, TOP ou quarentena tira o check da query afetada.</p></div><span id="qProg"></span></div>' +
-        '<div class="notes">' + q.avisos.map(a => '<div class="note">' + esc(a) + '</div>').join('') + '</div><div class="copy-list" id="qLista"></div></section>';
+        '<div class="notes">' + q.avisos.map(a => /^ERRO: /.test(a) ? '<div class="note erro">' + esc(a.slice(6)) + '</div>' : '<div class="note">' + esc(a) + '</div>').join('') + '</div><div class="copy-list" id="qLista"></div></section>';
       itensQ.length = 0; itensQuery(o, q).forEach(i => itensQ.push(i));
       const lst = $('#qLista', dep);
       lst.innerHTML = itensQ.map((it, i) => htmlItem(o, it, i + 1, true)).join('');
@@ -537,6 +667,7 @@
       $('#novaCol', dep).addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
     };
     desenhar();
+    conferencia();
     let t;
     $('#segEntry', el).addEventListener('input', e => {
       seg.entry = G.limparEntrada(e.target.value) ? e.target.value.trim() : '';
@@ -615,6 +746,184 @@
       $$('[data-nota]', el).forEach(b => b.addEventListener('click', () => { const v = o.checks[b.dataset.nota] = o.checks[b.dataset.nota] || {}; v._abrir = true; desenhar(); $('[data-n="' + b.dataset.nota + '"]', el)?.focus(); }));
       $$('[data-n]', el).forEach(t => t.addEventListener('change', () => { const v = o.checks[t.dataset.n] = o.checks[t.dataset.n] || {}; v.note = t.value; delete v._abrir; salvar(); }));
     };
+    desenhar();
+  }
+
+  // ------------------------------------------------------- passo: ativação
+  const printsMem = {}; // { osId: { canal: [{ nome, url, w, h }] } } — só nesta aba, nunca salvo
+  const CAMPOS_ELEGIBILIDADE = {
+    'E-mail': [['EmailAddress']],
+    SMS: [['FormattedE164PhoneNumber']],
+    RCS: [['FormattedE164PhoneNumber'], ['RCS_Communication']],
+    Push: [['Phone_PUSH'], ['Optin_MCM', 'Optin_MCR']],
+    WhatsApp: [['FormattedE164PhoneNumber']],
+    WibPush: [['Wibpush_Phone_Number'], ['Wibpush_Enabled_Flag']],
+  };
+  const feito = (o, id) => !!o.checks[id]?.done;
+
+  function preChecagem(o) {
+    const p = progresso(o), cs = o.channels || [], at = o.ativacao || {};
+    const r = [];
+    const add = (estado, texto, passo) => r.push({ estado, texto, passo });
+    add(o.revisado ? 'ok' : 'falta', o.revisado ? 'Briefing revisado.' : 'Briefing ainda não revisado.', 'briefing');
+    add(p.nomes.t && p.nomes.f === p.nomes.t ? 'ok' : 'falta', 'Nomes das peças copiados: ' + p.nomes.f + ' de ' + p.nomes.t + '.', 'nomes');
+    if (!tem(o.segment.entry)) add('falta', 'Segmento de origem não informado.', 'queries');
+    else add(p.queries.f === p.queries.t ? 'ok' : 'falta', 'Queries de disparo e histórico copiadas: ' + p.queries.f + ' de ' + p.queries.t + '.', 'queries');
+    const inexist = tem(o.segment.entry) ? camposInexistentes(o) : [];
+    if (inexist.length) add('falta', 'Campos marcados que não existem no segmento: ' + inexist.join(', ') + '.', 'queries');
+    else add((o.segment.camposReais || []).length ? 'ok' : 'atencao', (o.segment.camposReais || []).length ? 'Campos da query conferidos com o segmento real.' : 'Campos da query ainda não conferidos com o segmento real.', 'queries');
+    const marcados = new Set(camposDaOS(o).filter(c => c.marcado).map(c => c.id));
+    cs.forEach(c => {
+      const faltam = (CAMPOS_ELEGIBILIDADE[c] || []).filter(alts => !alts.some(a => marcados.has(a))).map(alts => alts.join(' ou '));
+      if (c === 'SMS' && tipoDe(o, c) === 'nativo' && !marcados.has('Operadora_SMS')) faltam.push('Operadora_SMS');
+      add(faltam.length ? 'falta' : 'ok', faltam.length ? c + ': faltam na DE de disparo os campos de contato ou opt-in ' + faltam.join(', ') + '.' : c + ': campos de contato e opt-in na DE de disparo.', 'queries');
+    });
+    const errCopy = cs.filter(c => copyVazia(o, c) || problemasCopy(o, c).some(x => x[0] === 'erro'));
+    add(errCopy.length ? 'falta' : 'ok', errCopy.length ? 'Copy sem texto ou com erro: ' + errCopy.join(', ') + '.' : 'Copy de todos os canais dentro das regras.', 'copy');
+    const total = Number(String(o.segment.total || '').replace(/\D/g, ''));
+    if (total > 500000) add(tem(o.query.top) ? 'ok' : 'falta', tem(o.query.top) ? 'Base acima de 500 mil com TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução.' : 'Base acima de 500 mil sem limite TOP: combine o corte com o DBM.', 'queries');
+    const fim = parseData(o.end);
+    add(fim && fim >= new Date(new Date().toDateString()) ? 'ok' : 'falta', fim ? (fim >= new Date(new Date().toDateString()) ? 'Data de fim (End Date da automação): ' + fim.toLocaleDateString('pt-BR') + '.' : 'A data de fim já passou: confirme a vigência.') : 'Data de fim não informada: é o End Date da automação.', 'briefing');
+    const n = Number(at.atividades);
+    add(n > 0 && n <= 200 ? 'ok' : 'falta', n > 0 ? (n <= 200 ? 'Jornada com ' + n + ' atividades (limite 200).' : 'Jornada com ' + n + ' atividades: acima do limite de 200.') : 'Informe a quantidade de atividades da jornada (limite 200).', 'ativacao');
+    [['2_3', 'Validate sem erros no canvas.'], ['2_6', 'Bloqueio de disparo no fim de semana.'], ['4_0', 'Jornada _test criada.'], ['4_3', 'Prints de cada canal recebidos.'], ['4_5', 'Aprovação formal do solicitante.']]
+      .forEach(([id, t]) => add(feito(o, id) ? 'ok' : 'falta', t + (feito(o, id) ? '' : ' Ainda não marcado no checklist.'), 'checklist'));
+    return r;
+  }
+
+  function respostasSugeridas(o) {
+    const p = progresso(o), at = o.ativacao || {};
+    const pre = preChecagem(o);
+    const optinOk = !pre.some(x => x.estado === 'falta' && /contato ou opt-in/.test(x.texto));
+    const custom = (o.channels || []).filter(c => tipoDe(o, c) === 'custom');
+    const sn = (b) => (b ? 'Sim' : 'Não');
+    return {
+      hike: sn(['Entrega / Solicitação de Ativação', 'Produção'].includes(o.stage)),
+      taxonomia: sn(p.nomes.t > 0 && p.nomes.f === p.nomes.t),
+      descricao: sn(feito(o, '2_4')),
+      atividades: sn(Number(at.atividades) > 0 && Number(at.atividades) <= 200),
+      optin: sn(optinOk && feito(o, '2_1')),
+      fimsemana: sn(feito(o, '2_6')),
+      custom: custom.length ? sn(itensChecklist(o).find(s => s.titulo === 'Por canal')?.itens.filter(i => custom.includes(i.canal)).every(i => feito(o, i.id))) : 'Sim',
+      exit: sn(!!at.exit),
+      entry: sn(feito(o, '2_0')),
+      testes: sn(feito(o, '4_3') && feito(o, '4_5')),
+    };
+  }
+  function respostas(o) { const s = respostasSugeridas(o), m = (o.ativacao || {}).respostas || {}; return Object.fromEntries(C.PERGUNTAS_FINAIS.map(([k]) => [k, m[k] || s[k]])); }
+
+  function textosAtivacao(o) {
+    const b = G.base(o.taxonomy), at = o.ativacao || {};
+    const total = Number(String(o.segment.total || '').replace(/\D/g, ''));
+    const volume = tem(o.query.top) ? 'TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução' + (total ? ' (base de ' + total.toLocaleString('pt-BR') + ' registros)' : '') : (total ? 'base inteira (' + total.toLocaleString('pt-BR') + ' registros)' : 'base inteira');
+    const ini = parseData(o.start), fim = parseData(o.end);
+    const smit = 'Assunto: Solicitação de ativação ' + b + '\n\nOlá, time do SMIT!\n\nSolicito a ativação da jornada abaixo. O Checklist de Ativação, com os prints dos testes, segue em anexo.\n\n' +
+      'OS do Hike: ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + '\nJornada: ' + b + '\nAutomação: AUT_' + b + '\nDE de disparo: ' + b + '_disparo\n' +
+      'Canais: ' + (o.channels || []).map(c => c + ' (' + (tipoDe(o, c) === 'custom' ? 'Custom' : 'nativo') + ')').join(', ') + '\n' +
+      'Atividades na jornada: ' + (at.atividades || '[informar]') + '\nVolume: ' + volume + '\n' +
+      'Vigência: ' + (ini ? ini.toLocaleDateString('pt-BR') : '[início]') + ' a ' + (fim ? fim.toLocaleDateString('pt-BR') : '[fim]') + '\n\nObrigado!';
+    const nome = String(o.strategy || o.requester || '').trim().split(/\s+/)[0];
+    const solicitante = 'Assunto: Evidências de teste da OS ' + (o.number || '') + '\n\nOlá' + (nome ? ', ' + nome : '') + '!\n\nA jornada da OS ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + ' foi testada com a seed list. Seguem em anexo os prints de ' + (o.channels || []).join(', ') + '.\n\n' +
+      'Pode conferir textos, imagens e links e me confirmar a aprovação por aqui? Com o seu ok, peço a ativação ao SMIT.\n\nObrigado!';
+    const agenda = 'Automação: AUT_' + b + '\nSchedule: início às 03:45 · frequência Weekdays · End Date ' + (fim ? fim.toLocaleDateString('pt-BR') : '[data de fim da OS]') + '\nDepois: Save e Activate.';
+    return { smit, solicitante, teste: 'Favor ativar o teste da jornada ' + b + '_test', agenda };
+  }
+
+  function carregarScript(url) {
+    return new Promise((ok, falha) => { if (window.PptxGenJS) return ok(); const s = document.createElement('script'); s.src = url; s.onload = ok; s.onerror = () => falha(new Error('não foi possível carregar o gerador de PPT')); document.head.appendChild(s); });
+  }
+
+  async function gerarPPT(o) {
+    await carregarScript('https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js');
+    const b = G.base(o.taxonomy), at = o.ativacao || {}, prints = printsMem[o.id] || {};
+    const pptx = new window.PptxGenJS();
+    pptx.layout = 'LAYOUT_WIDE';
+    const F = 'Arial', INK = '172026', QUIET = '5B6670', ACC = '0E6A7E';
+    const topo = (sl, titulo) => { sl.addText(titulo, { x: 0.6, y: 0.4, w: 12.1, h: 0.7, fontFace: F, fontSize: 26, bold: true, color: INK }); sl.addShape(pptx.ShapeType.line, { x: 0.6, y: 1.15, w: 12.1, h: 0, line: { color: ACC, width: 2 } }); };
+    let s = pptx.addSlide();
+    s.addText('[' + b + ']', { x: 0.6, y: 1.6, w: 12.1, h: 0.7, fontFace: F, fontSize: 22, bold: true, color: ACC });
+    s.addText('Checklist de Validação', { x: 0.6, y: 2.4, w: 12.1, h: 1, fontFace: F, fontSize: 40, bold: true, color: INK });
+    s.addText('Jornada de teste: [' + b + '_test]', { x: 0.6, y: 3.6, w: 12.1, h: 0.5, fontFace: F, fontSize: 16, color: QUIET });
+    s.addText('OS ' + (o.number || '') + (o.title ? ' · ' + o.title : ''), { x: 0.6, y: 4.2, w: 12.1, h: 0.5, fontFace: F, fontSize: 14, color: QUIET });
+    s = pptx.addSlide(); topo(s, 'Evidências de testes');
+    s.addText(C.AVISO_EVIDENCIAS, { x: 0.6, y: 1.5, w: 12.1, h: 2, fontFace: F, fontSize: 16, color: INK, valign: 'top' });
+    s.addText('Quantidade de atividades: ' + (at.atividades || 'XX'), { x: 0.6, y: 4, w: 12.1, h: 0.6, fontFace: F, fontSize: 20, bold: true, color: ACC });
+    (o.channels || []).forEach(c => {
+      const imgs = prints[c] || [];
+      const lotes = imgs.length ? Array.from({ length: Math.ceil(imgs.length / 4) }, (_, i) => imgs.slice(i * 4, i * 4 + 4)) : [[]];
+      lotes.forEach((lote, li) => {
+        const sl = pptx.addSlide(); topo(sl, 'Teste ' + c + (lotes.length > 1 ? ' (' + (li + 1) + '/' + lotes.length + ')' : ''));
+        if (!lote.length) { sl.addText('[inserir as evidências dos testes desse canal]', { x: 0.6, y: 3, w: 12.1, h: 1, fontFace: F, fontSize: 18, color: QUIET, align: 'center' }); return; }
+        const larg = 12.1 / lote.length, alt = 5.6;
+        lote.forEach((im, i) => {
+          const r = Math.min((larg - 0.3) / (im.w / 96), alt / (im.h / 96));
+          const w = im.w / 96 * r, h = im.h / 96 * r;
+          sl.addImage({ data: im.url, x: 0.6 + i * larg + (larg - w) / 2, y: 1.5 + (alt - h) / 2, w, h });
+        });
+      });
+    });
+    s = pptx.addSlide(); topo(s, 'Checklist final');
+    const rs = respostas(o);
+    s.addTable(C.PERGUNTAS_FINAIS.map(([k, q]) => [{ text: q, options: { fontFace: F, fontSize: 13, color: INK } }, { text: rs[k], options: { fontFace: F, fontSize: 13, bold: true, color: rs[k] === 'Sim' ? '16864F' : 'B3261E', align: 'center' } }]),
+      { x: 0.6, y: 1.45, w: 12.1, colW: [10.6, 1.5], rowH: 0.5, border: { type: 'solid', pt: 0.75, color: 'C9D0CF' }, valign: 'middle' });
+    await pptx.writeFile({ fileName: 'Checklist_Ativacao_' + (o.number || b) + '.pptx' });
+  }
+
+  function pAtivacao(o, el) {
+    o.ativacao = o.ativacao || {};
+    const at = o.ativacao;
+    const itensCopia = [];
+    const desenhar = () => {
+      const pre = preChecagem(o);
+      const faltas = pre.filter(x => x.estado === 'falta').length;
+      const rs = respostas(o), sug = respostasSugeridas(o);
+      const tx = textosAtivacao(o);
+      const cs = o.channels || [];
+      const prints = printsMem[o.id] = printsMem[o.id] || {};
+      itensCopia.length = 0;
+      itensCopia.push({ id: 'pedido_teste', nome: 'Pedido de teste no Teams (canal cross)', valor: tx.teste },
+        { id: 'email_solicitante', nome: 'E-mail de evidências ao solicitante', valor: tx.solicitante, dica: 'Anexe o PPT gerado acima ou os prints.' },
+        { id: 'email_smit', nome: 'E-mail de pedido de ativação ao SMIT', valor: tx.smit, dica: 'Anexe o Checklist de Ativação gerado nesta página.' },
+        { id: 'agenda_automacao', nome: 'Agendamento da automação (depois da confirmação do SMIT)', valor: tx.agenda });
+      const item = (id, n) => htmlItem(o, itensCopia.find(i => i.id === id), n, true);
+      el.innerHTML =
+        '<section class="sec"><div class="sec-head"><div><h2>Pré-checagem</h2><p>O que o DBM e o SMIT conferem antes de ativar. Resolva tudo o que está em vermelho para a jornada não voltar para o fim da fila.</p></div>' +
+        '<span class="pill' + (faltas ? '' : ' ok') + '">' + (faltas ? faltas + (faltas > 1 ? ' pendências' : ' pendência') : 'Pronta para ativar') + '</span></div>' +
+        '<div class="f" style="max-width:280px;margin-bottom:12px"><label for="atAtiv">Quantidade de atividades na jornada</label><input id="atAtiv" type="number" min="1" max="999" value="' + esc(at.atividades || '') + '" placeholder="veja no canvas"></div>' +
+        '<ul class="pre">' + pre.map(x => '<li class="' + x.estado + '"><span class="ico" aria-hidden="true">' + (x.estado === 'ok' ? '✓' : x.estado === 'falta' ? '!' : '?') + '</span><span>' + esc(x.texto) + '</span>' +
+          (x.estado !== 'ok' && x.passo !== 'ativacao' ? '<a href="#/os/' + encodeURIComponent(o.id) + '/' + x.passo + '">resolver</a>' : '') + '</li>').join('') + '</ul></section>' +
+        '<section class="sec"><div class="sec-head"><div><h2>Teste com a seed list</h2><p>Copie a jornada para ' + esc(G.base(o.taxonomy)) + '_test, troque a entrada para a Sid list a cross V2 e peça a ativação do teste.</p></div></div><div class="copy-list">' + item('pedido_teste', 1) + '</div></section>' +
+        '<section class="sec"><div class="sec-head"><div><h2>Prints dos testes</h2><p>Anexe os prints de cada canal para entrarem no PPT. Eles ficam só nesta aba e não são salvos.</p></div></div>' +
+        (cs.length ? '<div class="prints">' + cs.map(c => '<div class="print-canal"><div class="lab"><b>' + esc(c) + '</b><span class="hint">' + ((prints[c] || []).length === 1 ? '1 imagem' : (prints[c] || []).length + ' imagens') + '</span><label class="btn btn-sm">Anexar<input type="file" accept="image/*" multiple hidden data-print="' + esc(c) + '"></label>' +
+          ((prints[c] || []).length ? '<button class="btn btn-sm btn-quiet" data-limpar="' + esc(c) + '">Limpar</button>' : '') + '</div><div class="thumbs">' + (prints[c] || []).map(im => '<img src="' + im.url + '" alt="Print de ' + esc(c) + ': ' + esc(im.nome) + '">').join('') + '</div></div>').join('') + '</div>'
+          : '<p class="muted">Marque os canais da OS no passo Briefing.</p>') + '</section>' +
+        '<section class="sec"><div class="sec-head"><div><h2>Checklist final</h2><p>As respostas vêm do que o app sabe desta OS. Ajuste o que for diferente: o PPT usa o que estiver aqui.</p></div></div>' +
+        '<label class="exit"><input type="checkbox" id="atExit"' + (at.exit ? ' checked' : '') + '> A jornada tem Exit Criteria ou Goal configurados</label>' +
+        '<table class="lista final"><tbody>' + C.PERGUNTAS_FINAIS.map(([k, q]) => '<tr><td>' + esc(q) + '</td><td class="resp"><select data-resp="' + k + '" class="' + (rs[k] === 'Sim' ? 'sim' : 'nao') + '"><option' + (rs[k] === 'Sim' ? ' selected' : '') + '>Sim</option><option' + (rs[k] === 'Não' ? ' selected' : '') + '>Não</option></select>' +
+          ((at.respostas || {})[k] && at.respostas[k] !== sug[k] ? '<span class="hint" title="Diferente do que o app calculou">ajustado</span>' : '') + '</td></tr>').join('') + '</tbody></table>' +
+        '<div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn btn-primary" id="gerarPPT">Baixar Checklist de Ativação (.pptx)</button><span class="hint">Mesmo modelo do Drive: capa, evidências, um slide por canal e checklist final.</span></div></section>' +
+        '<section class="sec"><div class="sec-head"><div><h2>E-mails e agendamento</h2><p>Textos prontos com os dados desta OS. Copiar marca a etapa como feita.</p></div></div><div class="copy-list" id="atCopias">' + item('email_solicitante', 2) + item('email_smit', 3) + item('agenda_automacao', 4) + '</div></section>';
+      $('#atAtiv', el).addEventListener('change', e => { at.atividades = e.target.value; log(o, 'Atividades na jornada', at.atividades); salvar(); desenhar(); atualizarCabecalho(o); });
+      $('#atExit', el).addEventListener('change', e => { at.exit = e.target.checked; salvar(); desenhar(); });
+      $$('[data-resp]', el).forEach(sel => sel.addEventListener('change', () => { at.respostas = at.respostas || {}; at.respostas[sel.dataset.resp] = sel.value; salvar(); desenhar(); }));
+      $$('[data-print]', el).forEach(inp => inp.addEventListener('change', async () => {
+        const c = inp.dataset.print; prints[c] = prints[c] || [];
+        for (const f of inp.files) {
+          const url = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); });
+          const dim = await new Promise(ok => { const im = new Image(); im.onload = () => ok([im.naturalWidth, im.naturalHeight]); im.onerror = () => ok([800, 1600]); im.src = url; });
+          prints[c].push({ nome: f.name, url, w: dim[0], h: dim[1] });
+        }
+        desenhar();
+      }));
+      $$('[data-limpar]', el).forEach(bt => bt.addEventListener('click', () => { prints[bt.dataset.limpar] = []; desenhar(); }));
+      $('#gerarPPT', el).addEventListener('click', async ev => {
+        const bt = ev.currentTarget; bt.disabled = true; bt.textContent = 'Gerando…';
+        try { await gerarPPT(o); log(o, 'Checklist de Ativação gerado', Object.values(printsMem[o.id] || {}).reduce((a, l) => a + l.length, 0) + ' prints'); salvar(); toast('Checklist de Ativação baixado.'); }
+        catch (err) { toast('Não foi possível gerar o PPT: ' + err.message + '.'); }
+        bt.disabled = false; bt.textContent = 'Baixar Checklist de Ativação (.pptx)';
+      });
+    };
+    ligarItensDinamico(o, el, () => itensCopia, () => { desenhar(); atualizarCabecalho(o); });
     desenhar();
   }
 
