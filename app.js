@@ -51,7 +51,29 @@
     Object.entries(o.copies || {}).forEach(([c, v]) => { copies[c] = typeof v === 'string' ? { texto: v } : (v || {}); });
     if (o.copy && o.channel && !copies[o.channel]) copies[o.channel] = { texto: o.copy };
     o.copies = copies;
+    corrigirSalva(o);
     return o;
+  }
+  // OS importadas por versões anteriores podem ter taxonomia emendada (uma por canal) ou com erros de OCR
+  // (A1O, 10MZBR1IS13). Corrige com a mesma regra da importação, uma única vez por valor.
+  function corrigirSalva(o) {
+    const H = window.HikeExtrator;
+    if (!H || !H.corrigirTaxonomias || !tem(o.taxonomy)) return;
+    const ccs = C.CENTROS_CUSTO;
+    const cost = o.cost ? H.aproximar(o.cost, ccs) : o.cost;
+    const m = String(o.created || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    const tx = H.corrigirTaxonomias(String(o.taxonomy).replace(/_(?=\d{8}_\d+_MTC_)/g, '\n').replace(/_/g, ' '),
+      { data: m ? m[3] + m[2] + m[1] : '', numero: String(o.number || '').replace(/\D/g, ''), centroCusto: cost, centrosCusto: ccs });
+    if (!tx) return;
+    const nova = tx.base + (tx.sufixos.length === 1 ? '_' + tx.sufixos[0] : '');
+    if (nova !== o.taxonomy || cost !== o.cost) {
+      o.events = o.events || [];
+      o.events.unshift({ type: 'Taxonomia corrigida', detail: o.taxonomy + ' → ' + nova + (cost !== o.cost ? ' · centro de custo ' + o.cost + ' → ' + cost : ''), at: new Date().toISOString() });
+      o.taxonomy = nova; o.cost = cost;
+      if (tx.linhas > 1) o.taxonomyCount = tx.linhas;
+      const CANAL = { SMS: 'SMS', RCS: 'RCS', PSH: 'Push', EML: 'E-mail', WPP: 'WhatsApp', WIB: 'WibPush' };
+      tx.sufixos.forEach(sf => { if (CANAL[sf] && !o.channels.includes(CANAL[sf])) o.channels.push(CANAL[sf]); });
+    }
   }
   function salvar() {
     try { localStorage.setItem(STORE, JSON.stringify(data)); }
@@ -104,8 +126,8 @@
   function itensQuery(o, q) {
     const b = G.base(o.taxonomy);
     if (!q.disparo) return [];
-    const itens = [{ id: 'sql_disparo', nome: 'Query da DE de disparo', valor: q.disparo, dica: 'Teste no Query Studio e salve em QR_' + b + '_disparo · destino ' + b + '_disparo · Overwrite.' }];
-    if (q.historico) itens.push({ id: 'sql_historico', nome: 'Query da DE de histórico', valor: q.historico, dica: 'Salve em QR_' + b + '_historico · destino ' + b + '_historico · Append. Roda depois da query de disparo.' });
+    const itens = [{ id: 'sql_disparo', nome: 'Query da DE de disparo', valor: q.disparo, dica: 'Teste no Query Studio e salve em QR_' + b + G.DISPARO + ' · destino ' + b + G.DISPARO + ' · Overwrite.' }];
+    if (q.historico) itens.push({ id: 'sql_historico', nome: 'Query da DE de histórico', valor: q.historico, dica: 'Salve em QR_' + b + G.HISTORICO + ' · destino ' + b + G.HISTORICO + ' · Append. Roda depois da query de disparo.' });
     return itens;
   }
   function itensChecklist(o) {
@@ -362,7 +384,8 @@
     const p = b.split('_');
     return '<div class="ruler" aria-label="Taxonomia ' + esc(b) + '">' + p.map((v, i) => {
       const ultimo = i === p.length - 1 && p.length > 3;
-      const lbl = ultimo ? 'Centro de custo' : (i < ROTULOS_REGUA.length && (p.length === 8 || i < 3) ? ROTULOS_REGUA[i] : 'Bloco ' + (i + 1));
+      const rot9 = ['Data', 'Hike', 'Origem', 'Caso de uso', 'Objetivo', 'Obj. detalhado', 'Produto', 'Público'];
+      const lbl = ultimo ? 'Centro de custo' : (p.length === 9 ? rot9[i] : (i < ROTULOS_REGUA.length && (p.length === 8 || i < 3) ? ROTULOS_REGUA[i] : 'Bloco ' + (i + 1)));
       const k = i === 1 ? 'k-hike' : ultimo ? 'k-cc' : '';
       return '<span class="blk ' + k + '"><span class="val">' + esc(v) + '</span><span class="lbl">' + lbl + '</span></span>';
     }).join('') + '</div>';
@@ -846,7 +869,7 @@
     const volume = tem(o.query.top) ? 'TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução' + (total ? ' (base de ' + total.toLocaleString('pt-BR') + ' registros)' : '') : (total ? 'base inteira (' + total.toLocaleString('pt-BR') + ' registros)' : 'base inteira');
     const ini = parseData(o.start), fim = parseData(o.end);
     const smit = 'Assunto: Solicitação de ativação ' + b + '\n\nOlá, time do SMIT!\n\nSolicito a ativação da jornada abaixo. O Checklist de Ativação, com os prints dos testes, segue em anexo.\n\n' +
-      'OS do Hike: ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + '\nJornada: ' + b + '\nAutomação: AUT_' + b + '\nDE de disparo: ' + b + '_disparo\n' +
+      'OS do Hike: ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + '\nJornada: ' + b + '\nAutomação: AUT_' + b + '\nDE de disparo: ' + b + G.DISPARO + '\n' +
       'Canais: ' + (o.channels || []).map(c => c + ' (' + (tipoDe(o, c) === 'custom' ? 'Custom' : 'nativo') + ')').join(', ') + '\n' +
       'Atividades na jornada: ' + (at.atividades || '[informar]') + '\nVolume: ' + volume + '\n' +
       'Vigência: ' + (ini ? ini.toLocaleDateString('pt-BR') : '[início]') + ' a ' + (fim ? fim.toLocaleDateString('pt-BR') : '[fim]') + '\n\nObrigado!';

@@ -61,7 +61,7 @@
       'Query validada no Query Studio antes de salvar (prefixo ent., telefone com 13 dígitos para SMS/RCS, NBP_ADS_FLAG = 1, quarentena de 7 dias, corte de volume combinado com o DBM acima de 500 mil).',
       'DE de disparo criada na pasta do centro de custo: Is Sendable e Is Testable, retenção On por Individual Records, After 6 Months, campos tipados e Send Relationship pelo SubscriberKey.',
       'DE de histórico criada por Copy da DE de disparo.',
-      'SQL 1 com destino _disparo em Overwrite; SQL 2 (SELECT * FROM disparo) com destino _historico em Append.',
+      'SQL 1 com destino _DISPARO em Overwrite; SQL 2 (SELECT * FROM _DISPARO) com destino _HISTORICO em Append.',
       'Automação AUT_ com SQL 1 no Step 1 e SQL 2 no Step 2, em rascunho e sem Schedule.',
       'DE auxiliar, se houver: pedido ao DBM em TSV (separador Tab), sem dados pessoais desnecessários, com pasta, tipo de escrita e evidência das colunas.',
     ]],

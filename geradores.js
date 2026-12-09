@@ -10,6 +10,8 @@
 (function (global) {
   'use strict';
 
+  // Sufixos das Data Extensions no padrão da squad (Colinha MKT Cloud): sempre em maiúsculas.
+  const DISPARO = '_DISPARO', HISTORICO = '_HISTORICO';
   const SUFIXO = { 'E-mail': 'EML', SMS: 'SMS', RCS: 'RCS', Push: 'PSH', WhatsApp: 'WPP', WibPush: 'WIB' };
   const CANAL_DO_SUFIXO = Object.fromEntries(Object.entries(SUFIXO).map(([c, s]) => [s, c]));
   const ORDEM_CANAIS = ['E-mail', 'SMS', 'RCS', 'Push', 'WhatsApp', 'WibPush'];
@@ -17,7 +19,10 @@
 
   // Taxonomia base = até o centro de custo; remove sufixo de canal, versão ou teste que vier colado.
   function base(taxonomia) {
-    let t = String(taxonomia || '').trim().replace(/\s+/g, '');
+    let t = String(taxonomia || '').trim().split(/\s*\n\s*/)[0].replace(/\s+/g, '');
+    // Duas taxonomias emendadas (ex.: …_SMS_20261202_106990_MTC_…_RCS): fica só a primeira.
+    const seg = t.slice(1).search(/_\d{8}_\d+_MTC_/i);
+    if (seg >= 0) t = t.slice(0, seg + 1);
     const partes = t.split('_').filter(Boolean);
     while (partes.length > 5 && (CANAL_DO_SUFIXO[partes[partes.length - 1].toUpperCase()] || /^(V\d+|TEST|TESTE)$/i.test(partes[partes.length - 1]))) partes.pop();
     return partes.join('_');
@@ -49,10 +54,10 @@
     if (!b) return { base: b, avisos, grupos };
 
     grupos.push({ titulo: 'Data Extensions e Automation Studio', itens: [
-      { id: 'de_disparo', nome: 'Data Extension de disparo', valor: b + '_disparo', dica: 'Email Studio › Subscribers › Data Extensions, na pasta do centro de custo. Marcar Is Sendable e Is Testable; retenção por Individual Records, 6 meses.' },
-      { id: 'de_historico', nome: 'Data Extension de histórico', valor: b + '_historico', dica: 'Criar com o botão Copy a partir da DE de disparo.' },
-      { id: 'qr_disparo', nome: 'Atividade SQL de disparo', valor: 'QR_' + b + '_disparo', dica: 'Destino: DE de disparo · gravação Overwrite.' },
-      { id: 'qr_historico', nome: 'Atividade SQL de histórico', valor: 'QR_' + b + '_historico', dica: 'Destino: DE de histórico · gravação Append.' },
+      { id: 'de_disparo', nome: 'Data Extension de disparo', valor: b + DISPARO, dica: 'Email Studio › Subscribers › Data Extensions, na pasta do centro de custo. Marcar Is Sendable e Is Testable; retenção por Individual Records, 6 meses.' },
+      { id: 'de_historico', nome: 'Data Extension de histórico', valor: b + HISTORICO, dica: 'Criar com o botão Copy a partir da DE de disparo.' },
+      { id: 'qr_disparo', nome: 'Atividade SQL de disparo', valor: 'QR_' + b + DISPARO, dica: 'Destino: DE de disparo · gravação Overwrite.' },
+      { id: 'qr_historico', nome: 'Atividade SQL de histórico', valor: 'QR_' + b + HISTORICO, dica: 'Destino: DE de histórico · gravação Append.' },
       { id: 'automacao', nome: 'Automação', valor: 'AUT_' + b, dica: 'Step 1: query de disparo · Step 2: query de histórico. Manter em rascunho até a autorização do SMIT.' },
     ] });
 
@@ -221,12 +226,12 @@
       '\nWHERE DE1.NBP_ADS_FLAG = 1';
     if (filtros.length === 1) sql += '\n    AND ' + filtros[0];
     else if (filtros.length > 1) sql += '\n    AND (\n        ' + filtros.join('\n        OR ') + '\n    )';
-    if (dias > 0 && b) sql += '\n    AND NOT EXISTS (\n        SELECT DE2.SubscriberKey\n        FROM [' + b + '_historico] DE2\n        WHERE DE2.SubscriberKey = DE1.SubscriberKey\n            AND CONVERT(DATE, DE2.Data_Entrada, 23) > DATEADD(DAY, -' + dias + ', GETDATE())\n    )';
+    if (dias > 0 && b) sql += '\n    AND NOT EXISTS (\n        SELECT DE2.SubscriberKey\n        FROM [' + b + HISTORICO + '] DE2\n        WHERE DE2.SubscriberKey = DE1.SubscriberKey\n            AND CONVERT(DATE, DE2.Data_Entrada, 23) > DATEADD(DAY, -' + dias + ', GETDATE())\n    )';
 
     if (filtros.length > 1) avisos.push('Jornada multicanal: o filtro de contato usa OU entre os canais. O opt-in de cada canal é validado nos Decision Splits da jornada.');
     if (dias === 0) avisos.push('Sem quarentena: o cliente pode ser reimpactado a cada execução.');
 
-    const historico = b ? 'SELECT *\nFROM [' + b + '_disparo]' : '';
+    const historico = b ? 'SELECT *\nFROM [' + b + DISPARO + ']' : '';
     return { disparo: sql, historico, avisos, colunas: select };
   }
 
@@ -312,5 +317,5 @@
 
   function nomeSaida(expr) { const m = String(expr).match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i); return m ? m[1] : colunaOrigem(expr); }
 
-  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, nomeSaida, lerCamposColados, colunaOrigem, copiaDaDescricao };
+  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, DISPARO, HISTORICO, nomeSaida, lerCamposColados, colunaOrigem, copiaDaDescricao };
 })(typeof window !== 'undefined' ? window : globalThis);
