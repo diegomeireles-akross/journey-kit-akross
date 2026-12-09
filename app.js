@@ -51,7 +51,29 @@
     Object.entries(o.copies || {}).forEach(([c, v]) => { copies[c] = typeof v === 'string' ? { texto: v } : (v || {}); });
     if (o.copy && o.channel && !copies[o.channel]) copies[o.channel] = { texto: o.copy };
     o.copies = copies;
+    corrigirSalva(o);
     return o;
+  }
+  // OS importadas por versões anteriores podem ter taxonomia emendada (uma por canal) ou com erros de OCR
+  // (A1O, 10MZBR1IS13). Corrige com a mesma regra da importação, uma única vez por valor.
+  function corrigirSalva(o) {
+    const H = window.HikeExtrator;
+    if (!H || !H.corrigirTaxonomias || !tem(o.taxonomy)) return;
+    const ccs = C.CENTROS_CUSTO;
+    const cost = o.cost ? H.aproximar(o.cost, ccs) : o.cost;
+    const m = String(o.created || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    const tx = H.corrigirTaxonomias(String(o.taxonomy).replace(/_(?=\d{8}_\d+_MTC_)/g, '\n').replace(/_/g, ' '),
+      { data: m ? m[3] + m[2] + m[1] : '', numero: String(o.number || '').replace(/\D/g, ''), centroCusto: cost, centrosCusto: ccs });
+    if (!tx) return;
+    const nova = tx.base + (tx.sufixos.length === 1 ? '_' + tx.sufixos[0] : '');
+    if (nova !== o.taxonomy || cost !== o.cost) {
+      o.events = o.events || [];
+      o.events.unshift({ type: 'Taxonomia corrigida', detail: o.taxonomy + ' → ' + nova + (cost !== o.cost ? ' · centro de custo ' + o.cost + ' → ' + cost : ''), at: new Date().toISOString() });
+      o.taxonomy = nova; o.cost = cost;
+      if (tx.linhas > 1) o.taxonomyCount = tx.linhas;
+      const CANAL = { SMS: 'SMS', RCS: 'RCS', PSH: 'Push', EML: 'E-mail', WPP: 'WhatsApp', WIB: 'WibPush' };
+      tx.sufixos.forEach(sf => { if (CANAL[sf] && !o.channels.includes(CANAL[sf])) o.channels.push(CANAL[sf]); });
+    }
   }
   function salvar() {
     try { localStorage.setItem(STORE, JSON.stringify(data)); }
@@ -104,8 +126,8 @@
   function itensQuery(o, q) {
     const b = G.base(o.taxonomy);
     if (!q.disparo) return [];
-    const itens = [{ id: 'sql_disparo', nome: 'Query da DE de disparo', valor: q.disparo, dica: 'Teste no Query Studio e salve em QR_' + b + '_disparo · destino ' + b + '_disparo · Overwrite.' }];
-    if (q.historico) itens.push({ id: 'sql_historico', nome: 'Query da DE de histórico', valor: q.historico, dica: 'Salve em QR_' + b + '_historico · destino ' + b + '_historico · Append. Roda depois da query de disparo.' });
+    const itens = [{ id: 'sql_disparo', nome: 'Query da DE de disparo', valor: q.disparo, dica: 'Teste no Query Studio e salve em QR_' + b + G.DISPARO + ' · destino ' + b + G.DISPARO + ' · Overwrite.' }];
+    if (q.historico) itens.push({ id: 'sql_historico', nome: 'Query da DE de histórico', valor: q.historico, dica: 'Salve em QR_' + b + G.HISTORICO + ' · destino ' + b + G.HISTORICO + ' · Append. Roda depois da query de disparo.' });
     return itens;
   }
   function itensChecklist(o) {
@@ -178,7 +200,9 @@
     if (!tem(o.number)) bloq.push('Número do Hike não identificado.');
     if (!tem(o.title)) bloq.push('Título do caso de uso não informado.');
     if (!cs.length) bloq.push('Nenhum canal marcado para esta OS.');
-    cs.filter(c => copyVazia(o, c)).forEach(c => bloq.push('Copy de ' + c + ' não encontrada no Hike. Peça o texto ao solicitante ou confirme onde ele está registrado.'));
+    cs.filter(c => copyVazia(o, c)).forEach(c => bloq.push((o.copyCandidatas || []).length
+      ? 'Copy de ' + c + ' não está no campo do canal, mas a descrição parece trazer o texto: escolha o trecho no passo Canais.'
+      : 'Copy de ' + c + ' não encontrada no Hike. Peça o texto ao solicitante ou confirme onde ele está registrado.'));
     if (!tem(o.start)) bloq.push('Data de início da comunicação ausente.');
     if (!tem(o.taxonomy)) bloq.push('Taxonomia não informada: sem ela não há nomes para as peças.');
 
@@ -209,8 +233,14 @@
     if (/^http:\/\//i.test(link)) aten.push('O link da comunicação usa http://: peça a versão https://.');
     cs.filter(c => !copyVazia(o, c) && problemasCopy(o, c).some(r => r[0] === 'erro')).forEach(c => aten.push('A copy de ' + c + ' fere as regras do canal (veja o passo Copy).'));
     if (o.dateTimezoneWarning) aten.push(o.dateTimezoneWarning);
+    cs.filter(c => o.copyOrigem?.[c]?.fonte === 'descricao' && !copyVazia(o, c)).forEach(c => aten.push('Copy de ' + c + ' lida da descrição do caso de uso: confira se o texto está completo e no campo certo.'));
+    const ROT = { description: 'Descrição do caso de uso' };
+    const cortes = (o.cortados || []).map(k => ROT[k] || (k.startsWith('copy_') ? 'Copy de ' + k.slice(5) : (C.GRUPOS_BRIEFING.flatMap(g => g.campos).find(f => f[0] === k) || [k, k])[1]));
+    if (cortes.length) aten.push('O PDF cortou o texto na borda da página em: ' + cortes.join(', ') + '. Confira o conteúdo completo no Hike ou exporte de novo pelo Chrome (Salvar como PDF).');
+    if (tem(o.otherInstructions)) aten.push('Instrução em Comunicações – Outros: "' + o.otherInstructions + '". Trate no segmento ou na query.');
 
     if ((o.otherChannels || []).length) info.push('A OS também pede canais fora do Journey Builder: ' + o.otherChannels.join(', ') + '.');
+    if (o.taxonomyCount > 1) info.push('A OS tem ' + o.taxonomyCount + ' taxonomias, uma por canal: os nomes usam a base comum.');
     if (o.extractionMode === 'ocr') info.push('Campos lidos por OCR: confira taxonomia, centro de custo, datas e e-mails com o PDF.');
     return { bloq, aten, info };
   }
@@ -354,7 +384,8 @@
     const p = b.split('_');
     return '<div class="ruler" aria-label="Taxonomia ' + esc(b) + '">' + p.map((v, i) => {
       const ultimo = i === p.length - 1 && p.length > 3;
-      const lbl = ultimo ? 'Centro de custo' : (i < ROTULOS_REGUA.length && (p.length === 8 || i < 3) ? ROTULOS_REGUA[i] : 'Bloco ' + (i + 1));
+      const rot9 = ['Data', 'Hike', 'Origem', 'Caso de uso', 'Objetivo', 'Obj. detalhado', 'Produto', 'Público'];
+      const lbl = ultimo ? 'Centro de custo' : (p.length === 9 ? rot9[i] : (i < ROTULOS_REGUA.length && (p.length === 8 || i < 3) ? ROTULOS_REGUA[i] : 'Bloco ' + (i + 1)));
       const k = i === 1 ? 'k-hike' : ultimo ? 'k-cc' : '';
       return '<span class="blk ' + k + '"><span class="val">' + esc(v) + '</span><span class="lbl">' + lbl + '</span></span>';
     }).join('') + '</div>';
@@ -419,7 +450,7 @@
   }
 
   // Texto de retorno ao solicitante: só o que ele pode resolver no Hike.
-  const INTERNO = /segmento ainda não entregue|DBM não listou|colunas entregues|Arquitetura Martech|OCR|fora do Journey Builder|não existem no segmento|na taxonomia \(|data da taxonomia|centro de custo da taxonomia/i;
+  const INTERNO = /Comunicações – Outros|taxonomias, uma por canal|segmento ainda não entregue|DBM não listou|colunas entregues|Arquitetura Martech|OCR|fora do Journey Builder|não existem no segmento|na taxonomia \(|data da taxonomia|centro de custo da taxonomia/i;
   function textoRetorno(o) {
     const d = diagnostico(o);
     const bloq = d.bloq.filter(t => !INTERNO.test(t)), aten = d.aten.filter(t => !INTERNO.test(t));
@@ -697,7 +728,7 @@
         '<div class="copy-layout"><div class="grid" style="grid-template-columns:1fr">' + regra.partes.map(([k, rot, op]) =>
           '<div class="f"><div class="lab"><label for="c_' + k + '">' + esc(rot) + '</label><span class="contador" id="cnt_' + k + '"></span></div>' +
           ((op.linhas || 1) > 1 ? '<textarea id="c_' + k + '" data-c="' + k + '" rows="' + op.linhas + '"' + (op.mono ? ' class="mono"' : '') + '>' + esc(v[k] || '') + '</textarea>' : '<input id="c_' + k + '" data-c="' + k + '" value="' + esc(v[k] || '') + '"' + (op.mono ? ' class="mono"' : '') + '>') + '</div>').join('') +
-        '</div><aside class="regras"><h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p><div class="notes" id="cRes"></div></aside></div></section>' +
+        '</div><aside class="regras">' + htmlOrigemCopy(o, canal) + '<h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p><div class="notes" id="cRes"></div></aside></div></section>' +
         (guia.length ? '<section class="sec"><div class="sec-head"><div><h2>Como configurar ' + (tipo === 'custom' ? 'a Custom de ' : 'o ') + esc(canal) + (tipo === 'custom' ? '' : ' nativo') + '</h2><p>Da Colinha MKT Cloud, do manual e dos vídeos de treinamento.</p></div></div><ol class="guia">' + guia.map(g => '<li>' + esc(g) + '</li>').join('') + '</ol></section>' : '') +
         (trechos.length ? '<section class="sec"><div class="sec-head"><div><h2>Trechos para colar no HTML</h2><p>Copie e cole no código do e-mail: a etapa fica marcada.</p></div></div><div class="copy-list" id="trechos"></div></section>' : '') +
         (chave === 'E-mail/nativo' ? '<section class="sec"><div class="sec-head"><div><h2>Einstein</h2></div></div><dl class="einstein">' + C.EINSTEIN.map(([t, d]) => '<dt>' + esc(t) + '</dt><dd>' + esc(d) + '</dd>').join('') + '</dl></section>' : '');
@@ -723,10 +754,30 @@
         i.addEventListener('input', () => { v[i.dataset.c] = i.value; o.updated = agora(); salvar(); atualizar(); });
         i.addEventListener('change', () => { log(o, 'Copy editada', canal); salvar(); renderHead(o); });
       });
+      $$('[data-usar]', el).forEach(bt => bt.addEventListener('click', () => {
+        const parte = regra.partes.find(([k]) => k === 'texto') ? 'texto' : regra.partes[0][0];
+        v[parte] = (o.copyCandidatas || [])[Number(bt.dataset.usar)] || '';
+        o.copyOrigem = o.copyOrigem || {}; o.copyOrigem[canal] = { fonte: 'descricao', escolhida: true, cortado: (o.cortados || []).includes('description') };
+        log(o, 'Copy escolhida da descrição', canal); salvar(); desenhar(); renderHead(o);
+      }));
       $$('input[name="tipo"]', el).forEach(r => r.addEventListener('change', () => { o.tipos[canal] = r.value; log(o, 'Tipo de atividade', canal + ': ' + r.value); salvar(); desenhar(); renderHead(o); }));
       $$('[data-ccanal]', el).forEach(b => b.addEventListener('click', () => { canal = canalCopyAtivo[o.id] = b.dataset.ccanal; desenhar(); }));
     };
     desenhar();
+  }
+
+  function htmlOrigemCopy(o, canal) {
+    const og = o.copyOrigem?.[canal];
+    let h = '';
+    if (og && !copyVazia(o, canal)) {
+      if (og.fonte === 'descricao') h += '<div class="note aviso">Texto ' + (og.escolhida ? 'escolhido' : 'lido') + ' da descrição do caso de uso. Confira se está completo.</div>';
+      if (og.cortado) h += '<div class="note erro">O PDF cortou este texto na borda da página. Confira o conteúdo completo no Hike.</div>';
+    }
+    const cand = o.copyCandidatas || [];
+    if (copyVazia(o, canal) && cand.length) {
+      h += '<div class="candidatas"><h3>A descrição parece trazer a copy</h3>' + cand.map((t, i) => '<blockquote>' + esc(t) + '</blockquote><button class="btn btn-sm" data-usar="' + i + '">Usar como texto de ' + esc(canal) + '</button>').join('') + '</div>';
+    }
+    return h ? '<div class="origem">' + h + '</div>' : '';
   }
 
   // ------------------------------------------------------ passo: checklist
@@ -818,7 +869,7 @@
     const volume = tem(o.query.top) ? 'TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução' + (total ? ' (base de ' + total.toLocaleString('pt-BR') + ' registros)' : '') : (total ? 'base inteira (' + total.toLocaleString('pt-BR') + ' registros)' : 'base inteira');
     const ini = parseData(o.start), fim = parseData(o.end);
     const smit = 'Assunto: Solicitação de ativação ' + b + '\n\nOlá, time do SMIT!\n\nSolicito a ativação da jornada abaixo. O Checklist de Ativação, com os prints dos testes, segue em anexo.\n\n' +
-      'OS do Hike: ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + '\nJornada: ' + b + '\nAutomação: AUT_' + b + '\nDE de disparo: ' + b + '_disparo\n' +
+      'OS do Hike: ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + '\nJornada: ' + b + '\nAutomação: AUT_' + b + '\nDE de disparo: ' + b + G.DISPARO + '\n' +
       'Canais: ' + (o.channels || []).map(c => c + ' (' + (tipoDe(o, c) === 'custom' ? 'Custom' : 'nativo') + ')').join(', ') + '\n' +
       'Atividades na jornada: ' + (at.atividades || '[informar]') + '\nVolume: ' + volume + '\n' +
       'Vigência: ' + (ini ? ini.toLocaleDateString('pt-BR') : '[início]') + ' a ' + (fim ? fim.toLocaleDateString('pt-BR') : '[fim]') + '\n\nObrigado!';
@@ -952,7 +1003,8 @@
     try {
       if (!window.HikeExtrator) throw new Error('o leitor de PDF não carregou (hike-extrator.js)');
       const bruto = await HikeExtrator.extrair(file, aviso);
-      const r = HikeExtrator.mapear(bruto);
+      const ccs = [...new Set(C.CENTROS_CUSTO.concat(data.os.map(x => x.cost).filter(c => /^\d{2}MZBR\w{4}$/.test(c || ''))))];
+      const r = HikeExtrator.mapear(bruto, { centrosCusto: ccs });
       const v = Object.assign({}, r.values); const canais = v.channels || []; delete v.channels; delete v.channel; delete v.copy;
       let o = alvoId ? data.os.find(x => x.id === alvoId) : null;
       if (!o && v.number) {
@@ -963,7 +1015,33 @@
       if (nova) { o = novaOS(); data.os.push(o); }
       Object.assign(o, v);
       o.channels = C.CANAIS.filter(c => canais.includes(c) || (o.channels || []).includes(c));
-      Object.entries(r.copies || {}).forEach(([c, t]) => { o.copies[c] = o.copies[c] || {}; if (!Object.values(o.copies[c]).some(tem)) o.copies[c].texto = t; });
+      o.copyOrigem = o.copyOrigem || {};
+      const desc = G.copiaDaDescricao(o.description);
+      const PARTES = { RCS: ['titulo', 'texto', 'botao', 'url', 'imagem'], Push: ['titulo', 'texto'], 'E-mail': ['assunto', 'texto'] };
+      const MARCADOR = { SMS: 'SMS', RCS: 'RCS', Push: 'Push', 'E-mail': 'E-mail', WhatsApp: 'WhatsApp', WibPush: 'WibPush' };
+      Object.entries(r.copies || {}).forEach(([c, t]) => {
+        o.copies[c] = o.copies[c] || {};
+        if (Object.values(o.copies[c]).some(tem)) return;
+        // O campo do canal também pode trazer "Título:", "Botão:", "Link:", "IMAGEM RCS:" no meio do texto.
+        const p = G.copiaDaDescricao(MARCADOR[c] + ': ' + t).canais[c] || { texto: t };
+        const d = desc.canais[c] || {};
+        (PARTES[c] || ['texto']).forEach(k => { const val = p[k] || (k !== 'texto' ? d[k] : ''); if (val) o.copies[c][k] = val; });
+        if (!o.copies[c].texto) o.copies[c].texto = t;
+        // Rótulo do botão repetido no fim do texto (ex.: "… conectado. Acompanhe seu consumo") sai do corpo.
+        if (o.copies[c].botao && o.copies[c].texto.trim().endsWith(o.copies[c].botao)) o.copies[c].texto = o.copies[c].texto.trim().slice(0, -o.copies[c].botao.length).trim();
+        if (c === 'Push' && p.url && !o.copies[c].acao) o.copies[c].acao = p.url;
+        o.copyOrigem[c] = { fonte: 'campo', cortado: (r.cortados || []).includes('copy_' + c) };
+      });
+      // Copy escrita na descrição do caso de uso: preenche os canais que ficaram sem texto.
+      o.channels.forEach(c => {
+        const d = desc.canais[c]; if (!d || !copyVazia(o, c)) return;
+        o.copies[c] = {};
+        (PARTES[c] || ['texto']).forEach(k => { if (d[k]) o.copies[c][k] = d[k]; });
+        if (c === 'Push' && d.url) o.copies[c].acao = d.url;
+        o.copyOrigem[c] = { fonte: 'descricao', cortado: (r.cortados || []).includes('description') };
+      });
+      o.copyCandidatas = desc.candidatas;
+      o.cortados = r.cortados || [];
       o.sources = r.sources; o.comments = r.comments; o.otherChannels = r.outrosCanais; o.extractionMode = r.modo;
       Object.entries(r.segment || {}).forEach(([k, val]) => { if (tem(val) && !tem(o.segment[k])) o.segment[k] = val; });
       if (!o.stage && v.stage) o.stage = v.stage;
