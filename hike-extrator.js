@@ -82,26 +82,54 @@
     return false;
   }
 
+  // Até onde a borda esquerda da tabela continua a partir de y, para baixo (passo 1) ou para cima (passo -1).
+  function fimDaBorda(g, w, h, x, y, passo) {
+    let yy = y;
+    while (yy > 0 && yy < h - 1 && (g[yy * w + x] < TINTA || g[yy * w + x + 1] < TINTA)) yy += passo;
+    return yy;
+  }
+
   // Divide a página em linhas de tabela; cada linha tem 1 célula (bloco largo) ou 2+ (rótulo | valor).
+  // Também pega a célula que começa no fim da página (continua na próxima) e a que termina no topo (continuação).
   function celulasDaPagina(g, w, h) {
     const hs = linhasHorizontais(g, w, h);
-    const linhas = [];
+    const faixas = [];
     for (let i = 0; i + 1 < hs.length; i++) {
       const a = hs[i], b = hs[i + 1];
-      const y0 = a.yFim + 1, y1 = b.yIni;
+      faixas.push({ y0: a.yFim + 1, y1: b.yIni, x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1) });
+    }
+    if (hs.length) {
+      const ult = hs[hs.length - 1], pri = hs[0];
+      // Borda esquerda descendo abaixo da última linha = célula que continua na próxima página.
+      const xl = ult.x0;
+      const fim = fimDaBorda(g, w, h, xl, ult.yFim + 2, 1);
+      if (fim - ult.yFim > 18) faixas.push({ y0: ult.yFim + 1, y1: fim, x0: ult.x0, x1: ult.x1, quebra: 'fim' });
+      // Borda esquerda subindo acima da primeira linha = continuação da página anterior.
+      const ini = fimDaBorda(g, w, h, pri.x0, pri.yIni - 2, -1);
+      if (pri.yIni - ini > 18) faixas.unshift({ y0: ini + 1, y1: pri.yIni, x0: pri.x0, x1: pri.x1, quebra: 'inicio' });
+    }
+    const linhas = [];
+    for (const f of faixas) {
+      const { y0, y1, x0, x1 } = f;
       if (y1 - y0 < 14) continue;
-      const x0 = Math.min(a.x0, b.x0), x1 = Math.max(a.x1, b.x1);
       const vs = bordasVerticais(g, w, y0 + 2, y1 - 2, x0, x1);
       // Sem borda à esquerda, a faixa é o espaço entre duas tabelas.
       if (!vs.length || vs[0].ini > x0 + 8) continue;
       // Quando a tabela passa da margem, a borda direita é cortada: usa a ponta da linha horizontal.
-      if (vs[vs.length - 1].fim < x1 - 8) vs.push({ ini: x1, fim: x1 });
+      let cortada = false;
+      if (vs[vs.length - 1].fim < x1 - 8) {
+        vs.push({ ini: x1, fim: x1 });
+        // Texto encostado na borda cortada = conteúdo perdido na impressão.
+        let tinta = 0;
+        for (let y = y0 + 2; y < y1 - 2; y++) for (let x = x1 - 7; x < Math.min(w, x1 + 1); x++) if (g[y * w + x] < 160) tinta++;
+        cortada = tinta > 6;
+      }
       const celulas = [];
       for (let j = 0; j + 1 < vs.length; j++) {
         const r = { left: vs[j].fim + 4, top: y0 + 3, width: vs[j + 1].ini - vs[j].fim - 8, height: y1 - y0 - 6 };
         if (r.width > 6 && r.height > 6) celulas.push(r);
       }
-      if (celulas.length) linhas.push({ y0, y1, celulas });
+      if (celulas.length) linhas.push({ y0, y1, celulas, cortada, quebra: f.quebra || null });
     }
     return linhas;
   }
@@ -175,7 +203,7 @@
               textos.push(limpar(res.data.text));
             }
           }
-          linhas.push({ pagina: p.n, textos });
+          linhas.push({ pagina: p.n, textos, cortada: l.cortada, quebra: l.quebra });
         }
       }
     } finally { if (worker) await worker.terminate(); }
@@ -250,7 +278,49 @@
     ['WhatsApp', 'Comunicações - Whatsapp'], ['Push', 'Comunicações - Push'], ['WibPush', 'Comunicações - Wibpush'],
   ];
   const OUTROS_CANAIS = ['Comunicações - Telemarketing (ativo)', 'Comunicações - PS8', 'Comunicações - Popup', 'Comunicações - Notify',
-    'Comunicações - URA', 'Comunicações - Advertising Studio', 'Comunicações - PZN Server Side', 'Comunicações - Outros'];
+    'Comunicações - URA', 'Comunicações - Advertising Studio', 'Comunicações - PZN Server Side'];
+
+  function distancia(a, b) {
+    a = String(a); b = String(b);
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  // Aproxima um código lido por OCR do mais parecido numa lista conhecida (até 2 erros).
+  function aproximar(cod, lista) {
+    const c = String(cod || '').toUpperCase().replace(/\s+/g, '');
+    if (!c || !lista || !lista.length) return c;
+    if (lista.includes(c)) return c;
+    let melhor = null, dist = 3;
+    lista.forEach(x => { const dd = distancia(c, x); if (dd < dist) { dist = dd; melhor = x; } });
+    return melhor || c;
+  }
+  const SUFIXOS = ['SMS', 'RCS', 'PSH', 'EML', 'WPP', 'WIB'];
+  const soDigitos = (t) => String(t).toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/\D/g, '');
+  // Corrige uma ou mais taxonomias lidas por OCR usando o que se sabe da OS e votação entre as linhas.
+  function corrigirTaxonomias(texto, ctx) {
+    ctx = ctx || {};
+    const linhas = String(texto || '').split(/\n+/).map(l => l.trim()).filter(l => /^\d{6,}[\s_]/.test(l) || /MTC/i.test(l));
+    if (!linhas.length) return null;
+    const toks = linhas.map(l => l.toUpperCase().split(/[\s_\-—–]+/).filter(Boolean));
+    const sufixos = [];
+    toks.forEach(t => { const u = t[t.length - 1]; const s2 = aproximar(u, SUFIXOS); if (SUFIXOS.includes(s2) && distancia(u, s2) <= 1) { t.pop(); sufixos.push(s2); } });
+    const n = Math.max(...toks.map(t => t.length));
+    const formato = (x) => /^[A-Z]\d{2}$/.test(x) || /^[A-Z]{3}$/.test(x) || /^[A-Z]\d[A-Z]$/.test(x) || /^[A-Z]{2}\d$/.test(x);
+    const base = [];
+    for (let i = 0; i < n; i++) {
+      let cands = toks.map(t => t[i]).filter(Boolean);
+      if (i === 0) { const d = soDigitos(cands[0]); base.push(ctx.data && distancia(d, ctx.data) <= 2 ? ctx.data : d); continue; }
+      if (i === 1) { const d = soDigitos(cands[0]); base.push(ctx.numero && distancia(d, ctx.numero) <= 1 ? ctx.numero : d); continue; }
+      if (i === 2) { base.push('MTC'); continue; }
+      if (i === n - 1) { base.push(aproximar(ctx.centroCusto || cands[0], ctx.centrosCusto)); continue; }
+      cands = cands.map(x => /^[A-Z]/.test(x) && /\d/.test(x.slice(1)) ? x[0] + x.slice(1).replace(/O/g, '0').replace(/[IL]/g, '1') : x);
+      base.push(cands.find(formato) || cands.sort((a, b) => cands.filter(y => y === b).length - cands.filter(y => y === a).length)[0]);
+    }
+    return { base: base.join('_'), sufixos: [...new Set(sufixos)], linhas: linhas.length };
+  }
 
   // A taxonomia é fixa (blocos separados por "_"); o OCR troca "_" por espaço.
   function corrigirTaxonomia(t) {
@@ -310,19 +380,27 @@
     return seg;
   }
 
-  function mapear(res) {
+  function mapear(res, opcoes) {
+    opcoes = opcoes || {};
     const pares = [], blocosComentario = [], filtros = [];
     let secao = null;
     for (const l of res.linhas) {
       const nao = l.textos.filter(Boolean);
       if (!nao.length) continue;
+      // Continuação da célula que começou no fim da página anterior.
+      if (l.quebra === 'inicio' && pares.length && l.textos.length >= 2 && !l.textos[0]) {
+        const ant = pares[pares.length - 1];
+        ant.valor = (ant.valor + '\n' + l.textos.slice(1).join(' ')).trim();
+        ant.cortada = ant.cortada || l.cortada;
+        continue;
+      }
       const s = secaoDe(nao.join(' '));
       if (s) { secao = s; continue; }
       if (secao === 'comentarios' || /^Comentado por /i.test(nao[0])) { secao = 'comentarios'; blocosComentario.push(l.textos.join(' ')); continue; }
       if (l.textos.length >= 2) {
         const rotulo = l.textos[0], valor = l.textos.slice(1).join(' ').trim();
         if (!rotulo || /^[.\-—\s]*$/.test(rotulo)) continue;
-        pares.push({ rotulo, valor, pagina: l.pagina, secao });
+        pares.push({ rotulo, valor, pagina: l.pagina, secao, cortada: !!l.cortada });
       }
     }
 
@@ -343,20 +421,31 @@
       let v = pares[i].valor;
       if (/31\/12\/1969/.test(v)) v = ''; // data "vazia" do Hike (epoch)
       if (/^Especificar\s*:/i.test(v)) v = ''; // texto-modelo do formulário, não preenchido
-      if (v) { values[campo] = v; sources[campo] = { page: pares[i].pagina, snippet: pares[i].rotulo + ': ' + v.slice(0, 140) }; }
+      if (v) { values[campo] = v; sources[campo] = { page: pares[i].pagina, snippet: pares[i].rotulo + ': ' + v.slice(0, 140), cortado: pares[i].cortada || undefined }; }
     }
+    const cortados = Object.entries(sources).filter(([, f]) => f.cortado).map(([k]) => k);
 
-    if (values.taxonomy) values.taxonomy = corrigirTaxonomia(values.taxonomy);
-    if (values.strategyEmail) values.strategyEmail = corrigirEmail(values.strategyEmail);
     if (values.number) values.number = values.number.replace(/\D/g, '');
-    if (values.cost) values.cost = values.cost.replace(/\s+/g, '').toUpperCase();
+    if (values.cost) values.cost = aproximar(values.cost, opcoes.centrosCusto);
+    let sufixosTax = [];
+    if (values.taxonomy) {
+      const m = String(values.created || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+      const tx = corrigirTaxonomias(values.taxonomy, { data: m ? m[3] + m[2] + m[1] : '', numero: values.number, centroCusto: values.cost, centrosCusto: opcoes.centrosCusto });
+      if (tx) { values.taxonomy = tx.base + (tx.sufixos.length === 1 ? '_' + tx.sufixos[0] : ''); sufixosTax = tx.sufixos; if (tx.linhas > 1) values.taxonomyCount = tx.linhas; }
+      else values.taxonomy = corrigirTaxonomia(values.taxonomy);
+    }
+    if (values.strategyEmail) values.strategyEmail = corrigirEmail(values.strategyEmail);
+
 
     // Comunicações por canal
     const copies = {}, outrosCanais = [];
     for (const [canal, rotulo] of CANAIS) {
       const i = achar([rotulo]);
-      if (i >= 0) { usados.add(i); if (pares[i].valor && !/^Especificar\s*:/i.test(pares[i].valor)) { copies[canal] = pares[i].valor; sources['copy_' + canal] = { page: pares[i].pagina, snippet: rotulo }; } }
+      if (i >= 0) { usados.add(i); if (pares[i].valor && !/^Especificar\s*:/i.test(pares[i].valor)) { copies[canal] = pares[i].valor; sources['copy_' + canal] = { page: pares[i].pagina, snippet: rotulo, cortado: pares[i].cortada || undefined }; if (pares[i].cortada) cortados.push('copy_' + canal); } }
     }
+    // "Comunicações - Outros" costuma trazer instruções (filtros, exclusões), não um canal.
+    const iOutros = achar(['Comunicações - Outros']);
+    if (iOutros >= 0) { usados.add(iOutros); if (pares[iOutros].valor) values.otherInstructions = pares[iOutros].valor; }
     for (const rotulo of OUTROS_CANAIS) {
       const i = achar([rotulo]);
       if (i >= 0) { usados.add(i); if (pares[i].valor) outrosCanais.push(rotulo.replace('Comunicações - ', '')); }
@@ -367,8 +456,10 @@
     const escolha = values.communicationChoice || '';
     [['SMS', /\bSMS\b/i], ['RCS', /\bRCS\b/i], ['E-mail', /e-?mail/i], ['Push', /\bpush\b/i], ['WhatsApp', /whats\s?app/i], ['WibPush', /wib\s?push/i]]
       .forEach(([c, re]) => { if (re.test(escolha)) canais.add(c); });
-    const suf = { EML: 'E-mail', SMS: 'SMS', RCS: 'RCS', PSH: 'Push', WPP: 'WhatsApp', WIB: 'WibPush' }[String(values.taxonomy || '').split('_').pop()];
+    const CANAL_SUF = { EML: 'E-mail', SMS: 'SMS', RCS: 'RCS', PSH: 'Push', WPP: 'WhatsApp', WIB: 'WibPush' };
+    const suf = CANAL_SUF[String(values.taxonomy || '').split('_').pop()];
     if (suf) canais.add(suf);
+    sufixosTax.forEach(x => canais.add(CANAL_SUF[x]));
     values.channels = [...canais];
     values.channel = suf || values.channels[0] || '';
     if (values.channel && copies[values.channel]) values.copy = copies[values.channel];
@@ -388,8 +479,8 @@
 
     const comments = lerComentarios(blocosComentario);
     const segment = lerSegmento(comments);
-    return { values, sources, comments, segment, copies, outrosCanais, modo: res.modo, pares };
+    return { values, sources, comments, segment, copies, outrosCanais, cortados, modo: res.modo, pares };
   }
 
-  global.HikeExtrator = { extrair, mapear, corrigirTaxonomia, _interno: { celulasDaPagina, norm, semelhanca } };
+  global.HikeExtrator = { extrair, mapear, corrigirTaxonomia, corrigirTaxonomias, aproximar, _interno: { celulasDaPagina, norm, semelhanca } };
 })(window);

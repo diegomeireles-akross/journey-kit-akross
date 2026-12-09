@@ -318,6 +318,12 @@ table.final select.sim { color: var(--done); }
 table.final select.nao { color: var(--danger); }
 table.final .hint { margin-left: 8px; }
 
+.origem { display: grid; gap: 8px; margin-bottom: 14px; }
+.candidatas { display: grid; gap: 8px; }
+.candidatas h3 { margin: 0; }
+.candidatas blockquote { margin: 0; padding: 8px 10px; border-left: 3px solid var(--petrol); background: var(--sunken); color: var(--ink); font-size: 13px; border-radius: 0 6px 6px 0; }
+.candidatas .btn { justify-self: start; }
+
 /* Checklist */
 .chk-sec + .chk-sec { margin-top: 22px; }
 .chk-sec h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; }

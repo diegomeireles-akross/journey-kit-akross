@@ -246,7 +246,71 @@
     return out;
   }
 
+
+  // ------------------------------------------------------ copy dentro da descrição
+  // Muitas OS trazem a copy na "Descrição do Caso de Uso" em vez do campo do canal.
+  // 1) Com marcadores ("RCS:", "SMS:", "Push:", "Botão:", "Link:", "(RCS não habilitado)", "IMAGEM RCS:") → extrai por canal.
+  // 2) Sem marcadores → sugere os trechos que soam como mensagem ao cliente, para a pessoa escolher.
+  const MARCAS = [
+    { re: /IMAGEM\s+(?:DO\s+)?RCS\s*:/gi, tipo: 'imagem', canal: 'RCS' },
+    { re: /\(\s*RCS\s+n[ãa]o\s+habilitado\s*[);:]?\s*:?/gi, tipo: 'texto', canal: 'SMS' },
+    { re: /\b(?:texto|copy|fraseologia|mensagem)?\s*(?:do\s+|de\s+)?SMS\s*:/gi, tipo: 'texto', canal: 'SMS' },
+    { re: /\b(?:texto|copy|fraseologia|mensagem)?\s*(?:do\s+|de\s+)?RCS\s*:/gi, tipo: 'texto', canal: 'RCS' },
+    { re: /\b(?:texto|copy|fraseologia|mensagem)?\s*(?:do\s+|de\s+)?push\s*:/gi, tipo: 'texto', canal: 'Push' },
+    { re: /\b(?:texto|copy|fraseologia|mensagem)?\s*(?:do\s+|de\s+)?whats\s?app\s*:/gi, tipo: 'texto', canal: 'WhatsApp' },
+    { re: /\b(?:texto|copy|fraseologia|mensagem)?\s*(?:do\s+|de\s+)?wib\s?push\s*:/gi, tipo: 'texto', canal: 'WibPush' },
+    { re: /\b(?:texto|copy|corpo)?\s*(?:do\s+|de\s+)?e-?mail\s*:/gi, tipo: 'texto', canal: 'E-mail' },
+    { re: /\bassunto\s*:/gi, tipo: 'assunto' },
+    { re: /\bt[íi]tulo\s*:/gi, tipo: 'titulo' },
+    { re: /\b(?:texto|corpo|mensagem)\s*:/gi, tipo: 'corpo' },
+    { re: /\bbot[ãa]o\s*:/gi, tipo: 'botao' },
+    { re: /\blink\s*:/gi, tipo: 'link' },
+    { re: /\*\*/g, tipo: 'fim' },
+  ];
+  const PISTA_CLIENTE = /\b(voc[êe]|sua|seu|suas|seus|aproveite|clique|toque|acesse|ative|confira|garanta|leve|chegou|baixe|responda|ligue|pague|recarregue|ganhe)\b|!/i;
+  const PISTA_BRIEFING = /\b(campanha|clientes|p[úu]blico|audi[êe]ncia|considerar|excluir|incluir|segmento|seed\s?list|base|jornada|disparo|disparos|objetivo|per[íi]odo|tabela|eleg[íi]veis|agendar|constru[çc][ãa]o|mau|meta)\b/i;
+
+  function copiaDaDescricao(texto) {
+    const t = String(texto || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    const out = { canais: {}, candidatas: [] };
+    if (!t) return out;
+    const achados = [];
+    MARCAS.forEach(m => { m.re.lastIndex = 0; let x; while ((x = m.re.exec(t))) achados.push({ i: x.index, fim: x.index + x[0].length, tipo: m.tipo, canal: m.canal }); });
+    achados.sort((a, b) => a.i - b.i || b.fim - a.fim);
+    const marcas = achados.filter((a, k) => !achados.some((b, j) => j !== k && b.i <= a.i && b.fim >= a.fim && (b.fim - b.i) > (a.fim - a.i)));
+    let canalAtual = null;
+    marcas.forEach((m, k) => {
+      const prox = marcas[k + 1];
+      let trecho = t.slice(m.fim, prox ? prox.i : t.length).trim().replace(/^[:\-–\s]+/, '').replace(/[\s;,]+$/, '');
+      if (m.tipo === 'fim') { canalAtual = null; return; }
+      if (m.tipo === 'texto') { canalAtual = m.canal; if (trecho) (out.canais[canalAtual] = out.canais[canalAtual] || {}).texto = trecho; return; }
+      if (m.tipo === 'imagem') { const u = trecho.match(/https?:\/\/\S+/); if (u) (out.canais.RCS = out.canais.RCS || {}).imagem = u[0]; return; }
+      if (!canalAtual) return;
+      const c = out.canais[canalAtual] = out.canais[canalAtual] || {};
+      if (m.tipo === 'botao') c.botao = trecho;
+      else if (m.tipo === 'link') { const u = trecho.match(/https?:\/\/\S+/); if (u) c.url = u[0].replace(/[),.;]+$/, ''); }
+      else if (m.tipo === 'assunto') c.assunto = trecho;
+      else if (m.tipo === 'titulo') c.titulo = trecho;
+      else if (m.tipo === 'corpo') c.texto = trecho;
+    });
+    // Sem marcadores: frases que soam como mensagem ao cliente, agrupadas quando vizinhas.
+    if (!Object.keys(out.canais).length) {
+      const frases = t.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ú])/);
+      let grupo = [];
+      const fechar = () => { if (grupo.length && grupo.some(f => PISTA_CLIENTE.test(f))) out.candidatas.push(grupo.join(' ')); grupo = []; };
+      frases.forEach(f => {
+        const cliente = PISTA_CLIENTE.test(f) && !PISTA_BRIEFING.test(f);
+        const neutra = !PISTA_BRIEFING.test(f) && f.length < 60;
+        if (cliente || (grupo.length && neutra)) grupo.push(f.trim()); else fechar();
+      });
+      fechar();
+      // Remove frases do briefing que vieram grudadas no começo do trecho (ex.: "Excluir Android Não agendar…").
+      out.candidatas = out.candidatas.map(c => c.replace(/^.*?(?=(A |O |Os |As |Você|Sua|Seu|Aproveite|Clique|Garanta)[A-Za-zÀ-ú])/, '')).filter(c => c.length >= 20);
+    }
+    return out;
+  }
+
   function nomeSaida(expr) { const m = String(expr).match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i); return m ? m[1] : colunaOrigem(expr); }
 
-  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, nomeSaida, lerCamposColados, colunaOrigem };
+  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, nomeSaida, lerCamposColados, colunaOrigem, copiaDaDescricao };
 })(typeof window !== 'undefined' ? window : globalThis);

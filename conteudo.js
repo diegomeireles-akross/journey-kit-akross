@@ -112,7 +112,7 @@
       if (EMOJI.test(v.texto || '')) r.push(['erro', 'Tem emoji: não use no SMS.']);
       if ((v.texto || '') && !/https?:\/\/|\bclaro\.|acesse|ligue|responda|toque|clique/i.test(v.texto)) r.push(['aviso', 'Não encontrei uma chamada para ação (link, "acesse", "ligue"…).']);
       return r; }, dica: 'Até 160 caracteres, sem acento, emoji ou caractere especial.' },
-    RCS: { partes: [['titulo', 'Título (opcional)', { max: 30 }], ['texto', 'Texto', { max: 200, linhas: 4 }], ['botao', 'Texto do botão (opcional)', { max: 25 }], ['url', 'URL do botão', { mono: true }]], regras: (v) => {
+    RCS: { partes: [['titulo', 'Título (opcional)', { max: 30 }], ['texto', 'Texto', { max: 200, linhas: 4 }], ['botao', 'Texto do botão (opcional)', { max: 25 }], ['url', 'URL do botão', { mono: true }], ['imagem', 'URL da imagem (opcional)', { mono: true }]], regras: (v) => {
       const r = [];
       if (v.botao && !v.url) r.push(['erro', 'Botão sem URL: o cliente clica e nada acontece.']);
       if (v.url && !/^https:\/\/\S+\.\S+/.test(v.url)) r.push(['erro', 'A URL do botão precisa ser completa, com https://.']);
@@ -244,6 +244,10 @@
     ],
   };
 
+  // Centros de custo conhecidos: corrigem o que o OCR lê errado (ex.: 10MZBR1IS13 → 10MZBR1S13).
+  // Os centros de custo das OS já salvas também entram na conta. Só códigos: nada de credenciais aqui.
+  const CENTROS_CUSTO = ['10MZBR6B13', '10MZBR7G70', '10MZBRGS77', '10MZBR7S02', '10MZBR1S20', '87MZBR6B30', '10MZBR6B28', '10MZBR7M28', '87MZBR1S04', '10MZBR1S13', '87MZBR4S24', '10MZBRGS78'];
+
   // Variáveis de sistema do Marketing Cloud que não são colunas da DE.
   const VARIAVEIS_SISTEMA = /^(unsub_center_url|Member_\w+|emailaddr|subscriberkey|_subscriberkey|view_email_url|profile_center_url)$/i;
 
@@ -291,5 +295,5 @@
   ];
   const AVISO_EVIDENCIAS = 'A versão oficial da jornada deve ser um draft gerado a partir da versão de teste. Os testes não devem se limitar às comunicações: é obrigatório validar se o comportamento do fluxo está de acordo com o esperado, possibilitando a identificação e a correção de eventuais erros de configuração. Para agilizar os testes, configure os waits como D0 ou em minutos.';
 
-  global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS };
+  global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS, CENTROS_CUSTO };
 })(window);
