@@ -1,0 +1,8 @@
+{
+  "name": "jornadas-akross",
+  "private": true,
+  "description": "Ferramenta interna: transforma o PDF da OS do Hike em ficha de construção de jornadas no Marketing Cloud.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

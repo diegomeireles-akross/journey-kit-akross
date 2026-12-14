@@ -317,5 +317,5 @@
 
   function nomeSaida(expr) { const m = String(expr).match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i); return m ? m[1] : colunaOrigem(expr); }
 
-  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, DISPARO, HISTORICO, nomeSaida, lerCamposColados, colunaOrigem, copiaDaDescricao };
+  global.JKGeradores = { base, validarBase, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, DISPARO, HISTORICO, nomeSaida, lerCamposColados, colunaOrigem, copiaDaDescricao };
 })(typeof window !== 'undefined' ? window : globalThis);

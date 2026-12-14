@@ -296,4 +296,4 @@
   const AVISO_EVIDENCIAS = 'A versão oficial da jornada deve ser um draft gerado a partir da versão de teste. Os testes não devem se limitar às comunicações: é obrigatório validar se o comportamento do fluxo está de acordo com o esperado, possibilitando a identificação e a correção de eventuais erros de configuração. Para agilizar os testes, configure os waits como D0 ou em minutos.';
 
   global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS, CENTROS_CUSTO };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

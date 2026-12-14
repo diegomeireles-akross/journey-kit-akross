@@ -483,4 +483,4 @@
   }
 
   global.HikeExtrator = { extrair, mapear, corrigirTaxonomia, corrigirTaxonomias, aproximar, _interno: { celulasDaPagina, norm, semelhanca } };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);
