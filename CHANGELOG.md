@@ -4,6 +4,15 @@ Mudanças de regra de negócio (taxonomias, shortcodes, limites de copy, formato
 
 ## Não publicado
 
+### Fase 2 — fluxo de trabalho
+- "Exportar resumo" na OS: Markdown copiável e versão para impressão/PDF com identificação, nomes copiados (com data), queries finais, copy com o resultado da validação, checklist com data e notas, e histórico. Sem credenciais e sem nomes de pessoas.
+- Reimportar PDF mostra a tabela campo | valor atual | valor do PDF com caixa por linha. Vêm marcados os campos vazios e os lidos do PDF anterior sem edição; edições à mão ficam desmarcadas. O histórico registra os campos alterados. Campos editados à mão passam a ser registrados em `o.editados`.
+- Diagnóstico acionável: cada pendência tem "Ir ao campo" (abre o grupo, rola e foca) ou "Abrir <passo>".
+- Fila: ordenação por Hike, OS, etapa, próximo passo, início, progresso e atualização; coluna "Atualizada"; aviso de vigência encerrada ou terminando em até 7 dias; filtro "Só em andamento".
+- Excluir OS não pede mais confirmação: mostra "Desfazer" por 8 segundos.
+- Texto do diagnóstico de copy passou a citar o passo "Canais" (antes "Copy").
+- Nenhuma regra de negócio mudou.
+
 ### Fase 1 — integridade de dados e segurança
 - **Checklist por canal (mudança de formato salvo):** ids estáveis `canal_<Canal>_<n>` no lugar dos posicionais. Migração automática (schemaVersion 2) reproduz o algoritmo antigo com os canais de cada OS e preserva `done`, `at` e `note`. O teste de caracterização dos ids posicionais foi substituído.
 - Estado de interface (`_abrir` e qualquer chave iniciada por `_`) não é mais gravado nem exportado; a migração limpa o que já existia.

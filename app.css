@@ -80,7 +80,7 @@ code, .mono { font-family: var(--mono); font-size: .92em; }
 .os-nav .vazio { color: var(--ink-3); font-size: 13px; padding: 8px 4px; }
 .side-foot { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 10px; }
 .link-todas { font-weight: 600; text-decoration: none; }
-.side-tools { display: flex; gap: 6px; }
+.side-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .icon-btn { border: 1px solid var(--line); background: transparent; border-radius: var(--radius); padding: 5px 9px; font-size: 12.5px; cursor: pointer; color: var(--ink-2); }
 .icon-btn:hover { border-color: var(--line-2); color: var(--ink); }
 .main { min-width: 0; padding: 0 0 64px; outline: none; }
@@ -426,3 +426,39 @@ table.lista { width: 100%; border-collapse: collapse; background: var(--surface)
 .backup-info { font-size: 12.5px; color: var(--ink-3); }
 .backup-info.velho { color: var(--warn); font-weight: 600; }
 .btn-primary.btn-danger { background: var(--danger); border-color: var(--danger); color: var(--surface); }
+
+/* ---------- fase 2: resumo, reimportação, diagnóstico, fila ---------- */
+.diag-row { grid-template-columns: 92px minmax(0, 1fr) auto; align-items: start; }
+.diag-ir { white-space: nowrap; }
+.dlg-largo { width: min(920px, calc(100vw - 32px)); }
+.dlg-conteudo { padding: 20px 22px 18px; display: grid; gap: 12px; }
+.dlg-conteudo h2 { margin: 0; font-size: 18px; }
+.resumo-md { width: 100%; min-height: 360px; font-size: 12.5px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--sunken); color: var(--ink); resize: vertical; }
+.diff-tabela { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.diff-tabela table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.diff-tabela th, .diff-tabela td { text-align: left; vertical-align: top; padding: 7px 9px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.diff-tabela thead th { position: sticky; top: 0; background: var(--surface); font-weight: 600; }
+.diff-tabela tbody th { font-weight: 500; }
+.diff-tabela .tag { margin-left: 6px; }
+.toast.com-acao { pointer-events: auto; display: flex; gap: 12px; align-items: center; }
+.toast-acao { background: transparent; border: 1px solid currentColor; color: inherit; border-radius: 6px; padding: 3px 10px; font: inherit; font-weight: 600; cursor: pointer; }
+.lista th .ordena { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; font-weight: inherit; }
+.lista th .ordena.sub { font-weight: 400; color: var(--ink-3); font-size: .92em; }
+.lista th .ordena:hover { text-decoration: underline; }
+.vig { font-size: 12.5px; margin-top: 3px; font-weight: 600; }
+.vig.acabando { color: var(--warn); }
+.vig.vencida { color: var(--danger); }
+.chk-inline { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+.impressao { display: none; }
+@media print {
+  body.imprimindo > *:not(#impressao) { display: none !important; }
+  body.imprimindo #impressao { display: block; color: #000; background: #fff; font: 11pt/1.45 var(--sans); }
+  #impressao h1 { font-size: 18pt; margin: 0 0 6pt; }
+  #impressao h2 { font-size: 13pt; margin: 14pt 0 4pt; border-bottom: 1px solid #999; break-after: avoid; }
+  #impressao h3 { font-size: 11.5pt; margin: 10pt 0 3pt; break-after: avoid; }
+  #impressao ul { margin: 0 0 6pt; padding-left: 16pt; }
+  #impressao li { break-inside: avoid; }
+  #impressao li.feito, #impressao li.aberto { list-style: none; margin-left: -14pt; }
+  #impressao pre { white-space: pre-wrap; font: 9.5pt/1.35 var(--mono); border: 1px solid #bbb; padding: 6pt; break-inside: avoid; }
+  #impressao code { font-family: var(--mono); font-size: .92em; }
+}

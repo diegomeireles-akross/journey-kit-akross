@@ -128,6 +128,17 @@
     return copia;
   }
 
+  // Reimportação: campos cujo valor no PDF difere do atual. Marcado por padrão quando o atual está vazio
+  // ou veio do PDF anterior sem edição à mão (o.editados); edições manuais ficam desmarcadas.
+  function diffReimportacao(o, valores) {
+    const txt = (v) => String(v ?? '').trim();
+    return Object.entries(valores || {}).filter(([k, v]) => txt(v) && txt(o[k]) !== txt(v)).map(([k, v]) => {
+      const editado = !!(o.editados && o.editados[k]);
+      const doPdf = !!(o.sources && o.sources[k]);
+      return { campo: k, atual: o[k] ?? '', novo: v, editado, marcado: !txt(o[k]) || (doPdf && !editado) };
+    });
+  }
+
   // OS encerradas cuja última atualização é anterior a N dias.
   function encerradasAntigas(lista, dias, ehEncerrada, agora) {
     const limite = (agora || Date.now()) - dias * 864e5;
@@ -159,5 +170,5 @@
     } catch (e) { throw new Error('senha incorreta ou arquivo alterado'); }
   }
 
-  global.JKDados = { SCHEMA, PESSOAIS, limparChecks, migrarChecklist, migrarOS, paraPersistir, mesclar, planejarGravacao, anonimizar, encerradasAntigas, cifrar, decifrar, estaCifrado };
+  global.JKDados = { SCHEMA, PESSOAIS, limparChecks, migrarChecklist, migrarOS, paraPersistir, mesclar, planejarGravacao, diffReimportacao, anonimizar, encerradasAntigas, cifrar, decifrar, estaCifrado };
 })(typeof window !== 'undefined' ? window : globalThis);

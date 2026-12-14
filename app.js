@@ -119,9 +119,18 @@
   function osAtual() { return data.os.find(o => o.id === rota.id); }
 
   let toastTimer;
-  function toast(msg) {
-    const t = $('#toast'); t.textContent = msg; t.classList.add('on');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+  // toast(msg) some em 2,6 s; com acao = { rotulo, fazer }, fica 8 s e mostra um botão (ex.: Desfazer).
+  function toast(msg, acao) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.toggle('com-acao', !!acao);
+    if (acao) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-acao'; b.textContent = acao.rotulo;
+      b.addEventListener('click', () => { clearTimeout(toastTimer); t.classList.remove('on', 'com-acao'); acao.fazer(); });
+      t.appendChild(b);
+    }
+    t.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on', 'com-acao'), acao ? 8000 : 2600);
   }
   async function copiarTexto(t) {
     try { await navigator.clipboard.writeText(t); }
@@ -143,30 +152,8 @@
   // --------------------------------------------------------- cálculos da OS
   // Regras puras (testáveis no Node) ficam em regras.js.
   const R = window.JKRegras;
-  const { tipoDe, camposDaOS, itensChecklist, problemasCopy, copyVazia } = R;
-  function nomesDaOS(o) { return G.taxonomias(o.taxonomy, o.channels, o.messages, { numero: o.number, centroCusto: o.cost, tipos: Object.fromEntries((o.channels || []).map(c => [c, tipoDe(o, c)])) }); }
+  const { tipoDe, camposDaOS, itensChecklist, problemasCopy, copyVazia, nomesDaOS, topEfetivo, quarentenaEfetiva, queriesDaOS, camposInexistentes, itensQuery, marcado } = R;
   const guiaEtapa = (o) => C.GUIA_ETAPA[o.stage] || C.GUIA_ETAPA[C.ETAPAS[0]];
-  // TOP e quarentena efetivos: o valor editado pela pessoa ou o sugerido. Não grava nada na OS.
-  const topEfetivo = (o) => o.query.topManual ? (o.query.top || '') : G.sugerirTop(o.segment.total).top;
-  const quarentenaEfetiva = (o) => (o.query.quarentena === undefined || o.query.quarentena === '') ? 7 : o.query.quarentena;
-  function queriesDaOS(o) {
-    const colunas = camposDaOS(o).filter(c => c.marcado).map(c => c.expr);
-    const q = G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: topEfetivo(o), quarentena: quarentenaEfetiva(o), numero: o.number });
-    const faltam = camposInexistentes(o);
-    if (q.disparo && faltam.length) q.avisos.unshift('ERRO: estes campos marcados não existem no segmento e a query vai falhar: ' + faltam.join(', ') + '. Desmarque ou corrija o nome.');
-    return q;
-  }
-  function camposInexistentes(o) {
-    return camposDaOS(o).filter(c => c.marcado && c.noSegmento === false).map(c => G.colunaOrigem(c.expr));
-  }
-  function itensQuery(o, q) {
-    const b = G.base(o.taxonomy);
-    if (!q.disparo) return [];
-    const itens = [{ id: 'sql_disparo', nome: 'Query da DE de disparo', valor: q.disparo, dica: 'Teste no Query Studio e salve em QR_' + b + G.DISPARO + ' · destino ' + b + G.DISPARO + ' · Overwrite.' }];
-    if (q.historico) itens.push({ id: 'sql_historico', nome: 'Query da DE de histórico', valor: q.historico, dica: 'Salve em QR_' + b + G.HISTORICO + ' · destino ' + b + G.HISTORICO + ' · Append. Roda depois da query de disparo.' });
-    return itens;
-  }
-  const marcado = (o, id, valor) => !!valor && o.copiados[id]?.valor === valor;
 
   // Cache por OS: a sidebar desenha o progresso de todas as OS a cada redesenho.
   // A OS editada é invalidada em marcarEditada(); as demais não mudam enquanto a pessoa digita.
@@ -241,7 +228,7 @@
     if (cs.includes('E-mail') && tem(o.segment.columns) && !/e.?mail/i.test(colunas)) aten.push('E-mail: a coluna de e-mail não aparece nas colunas entregues.');
     const link = String(o.communicationLink || '');
     if (/^http:\/\//i.test(link)) aten.push('O link da comunicação usa http://: peça a versão https://.');
-    cs.filter(c => !copyVazia(o, c) && problemasCopy(o, c).some(r => r[0] === 'erro')).forEach(c => aten.push('A copy de ' + c + ' fere as regras do canal (veja o passo Copy).'));
+    cs.filter(c => !copyVazia(o, c) && problemasCopy(o, c).some(r => r[0] === 'erro')).forEach(c => aten.push('A copy de ' + c + ' fere as regras do canal (veja o passo Canais).'));
     if (o.dateTimezoneWarning) aten.push(o.dateTimezoneWarning);
     cs.filter(c => o.copyOrigem?.[c]?.fonte === 'descricao' && !copyVazia(o, c)).forEach(c => aten.push('Copy de ' + c + ' lida da descrição do caso de uso: confira se o texto está completo e no campo certo.'));
     const ROT = { description: 'Descrição do caso de uso' };
@@ -298,7 +285,22 @@
   }
 
   // ------------------------------------------------------------ todas as OS
-  const filtros = { etapa: '', canal: '' };
+  const filtros = { etapa: '', canal: '', andamento: false };
+  // Ordenação da fila: coluna escolhida ou, sem escolha, início mais próximo.
+  const ordem = { col: '', dir: 1 };
+  const COLUNAS = [['num', 'Hike'], ['titulo', 'OS'], ['etapa', 'Etapa'], ['prox', 'Próximo passo'], ['inicio', 'Início'], ['pct', 'Progresso'], ['upd', 'Atualizada']];
+  const CHAVE = {
+    num: i => Number(i.o.number) || 0, titulo: i => String(i.o.title || '').toLowerCase(), etapa: i => C.ETAPAS.indexOf(i.o.stage),
+    prox: i => i.n.texto, inicio: i => parseData(i.o.start) || 8.64e15, pct: i => i.pct, upd: i => String(i.o.updated || ''),
+  };
+  // Vigência: fim já passou ou acaba em até 7 dias (só para OS não encerradas).
+  function vigencia(o) {
+    const fim = parseData(o.end); if (!fim || C.ETAPAS_ENCERRADAS.includes(o.stage)) return null;
+    const dias = Math.round((fim - new Date(new Date().toDateString())) / 864e5);
+    if (dias < 0) return { cls: 'vencida', txt: 'Vigência encerrada em ' + fim.toLocaleDateString('pt-BR') };
+    if (dias <= 7) return { cls: 'acabando', txt: dias === 0 ? 'Vigência termina hoje' : 'Vigência termina em ' + dias + (dias === 1 ? ' dia' : ' dias') };
+    return null;
+  }
   function blocoImportando() {
     if (!importando) return '';
     return '<div class="importando" role="status"><b>Lendo o PDF da OS</b><span class="muted">' + esc(importando.msg) + '</span>' +
@@ -336,7 +338,7 @@
     document.title = 'Jornadas Akross';
     const os = data.os;
     const abertas = os.filter(o => !C.ETAPAS_ENCERRADAS.includes(o.stage));
-    const lista = os.filter(o => (!filtros.etapa || o.stage === filtros.etapa) && (!filtros.canal || (o.channels || []).includes(filtros.canal)))
+    const lista = os.filter(o => (!filtros.etapa || o.stage === filtros.etapa) && (!filtros.canal || (o.channels || []).includes(filtros.canal)) && (!filtros.andamento || !C.ETAPAS_ENCERRADAS.includes(o.stage)))
       .sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));
     const drop = '<div class="dropzone' + (os.length ? ' compacta' : '') + '" id="drop">' +
       (os.length
@@ -348,16 +350,29 @@
     if (os.length) {
       const itens = lista.map(o => ({ o, n: proximoPasso(o), pz: prazoInicio(o), pct: progresso(o).pct }));
       const porPrazo = (a, b) => (parseData(a.o.start) || 8.64e15) - (parseData(b.o.start) || 8.64e15) || String(b.o.updated || '').localeCompare(String(a.o.updated || ''));
-      const linha = ({ o, n, pz, pct }) => '<tr data-id="' + esc(o.id) + '" data-passo="' + n.passo + '" tabindex="0"><td class="num">' + esc(o.number || '—') + '</td><td><div class="tit-os">' + esc(o.title || 'Sem título') + '</div><div class="hint">' + esc(o.stage || '—') + ' · ' + (o.channels || []).join(', ') + '</div></td>' +
-        '<td class="prox">' + esc(n.texto) + '</td><td class="col-opc ' + pz.cls + '">' + esc(pz.txt) + '</td><td><span class="prog"><i><b style="width:' + pct + '%"></b></i>' + pct + '%</span></td></tr>';
+      const comparar = ordem.col ? (a, b) => { const x = CHAVE[ordem.col](a), y = CHAVE[ordem.col](b); return (x < y ? -1 : x > y ? 1 : 0) * ordem.dir || porPrazo(a, b); } : porPrazo;
+      const linha = ({ o, n, pz, pct }) => {
+        const vg = vigencia(o);
+        return '<tr data-id="' + esc(o.id) + '" data-passo="' + n.passo + '" tabindex="0"><td class="num">' + esc(o.number || '—') + '</td><td><div class="tit-os">' + esc(o.title || 'Sem título') + '</div><div class="hint">' + esc(o.stage || '—') + ' · ' + (o.channels || []).join(', ') + '</div>' +
+          (vg ? '<div class="vig ' + vg.cls + '">' + esc(vg.txt) + '</div>' : '') + '</td>' +
+          '<td class="prox">' + esc(n.texto) + '</td><td class="col-opc ' + pz.cls + '">' + esc(pz.txt) + '</td><td><span class="prog"><i><b style="width:' + pct + '%"></b></i>' + pct + '%</span></td><td class="col-opc quando">' + esc(o.updated ? dataHora(o.updated) : '—') + '</td></tr>';
+      };
+      const th = (col, rot, cls) => {
+        const ativa = ordem.col === col;
+        return '<th scope="col"' + (cls ? ' class="' + cls + '"' : '') + ' aria-sort="' + (ativa ? (ordem.dir > 0 ? 'ascending' : 'descending') : 'none') + '"><button type="button" class="ordena" data-ordem="' + col + '">' + rot + (ativa ? (ordem.dir > 0 ? ' ▲' : ' ▼') : '') + '</button></th>';
+      };
+      const cab = '<tr>' + th('num', 'Hike') + '<th scope="col"><button type="button" class="ordena" data-ordem="titulo">OS' + (ordem.col === 'titulo' ? (ordem.dir > 0 ? ' ▲' : ' ▼') : '') + '</button> <button type="button" class="ordena sub" data-ordem="etapa">etapa' + (ordem.col === 'etapa' ? (ordem.dir > 0 ? ' ▲' : ' ▼') : '') + '</button></th>' +
+        th('prox', 'Próximo passo') + th('inicio', 'Início', 'col-opc') + th('pct', 'Progresso') + th('upd', 'Atualizada', 'col-opc') + '</tr>';
       const tabela = (titulo, desc, xs) => xs.length ? '<section class="fila">' + (titulo ? '<h2>' + titulo + ' <span class="pill">' + xs.length + '</span></h2><p class="hint">' + desc + '</p>' : '') +
-        '<table class="lista"><thead><tr><th>Hike</th><th>OS</th><th>Próximo passo</th><th class="col-opc">Início</th><th>Progresso</th></tr></thead><tbody>' + xs.sort(porPrazo).map(linha).join('') + '</tbody></table></section>' : '';
+        '<table class="lista"><thead>' + cab + '</thead><tbody>' + xs.sort(comparar).map(linha).join('') + '</tbody></table></section>' : '';
       const agir = itens.filter(i => i.n.grupo === 'agir'), aguardar = itens.filter(i => i.n.grupo === 'aguardar'), fim = itens.filter(i => i.n.grupo === 'encerrada');
       corpo = '<div class="filtros"><select id="fEtapa" aria-label="Filtrar por etapa"><option value="">Todas as etapas</option>' + C.ETAPAS.map(e => '<option' + (filtros.etapa === e ? ' selected' : '') + '>' + esc(e) + '</option>').join('') + '</select>' +
-        '<select id="fCanal" aria-label="Filtrar por canal"><option value="">Todos os canais</option>' + C.CANAIS.map(c => '<option' + (filtros.canal === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
+        '<select id="fCanal" aria-label="Filtrar por canal"><option value="">Todos os canais</option>' + C.CANAIS.map(c => '<option' + (filtros.canal === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>' +
+        '<label class="chk-inline"><input type="checkbox" id="fAndamento"' + (filtros.andamento ? ' checked' : '') + '> Só em andamento</label>' +
+        (ordem.col ? '<button type="button" class="btn btn-quiet btn-sm" id="fOrdemPadrao">Ordenar por início</button>' : '') + '</div>' +
         (itens.length ? tabela('Agir agora', 'O próximo passo depende de você. Início mais próximo primeiro.', agir) +
           tabela('Aguardando outra área', 'Aprovação, segmento do DBM ou peças do negócio.', aguardar) +
-          (fim.length ? '<details class="fila-fim"><summary>Encerradas <span class="pill">' + fim.length + '</span></summary>' + tabela('', '', fim) + '</details>' : '')
+          (fim.length && !filtros.andamento ? '<details class="fila-fim"><summary>Encerradas <span class="pill">' + fim.length + '</span></summary>' + tabela('', '', fim) + '</details>' : '')
           : '<p class="muted">Nenhuma OS com esses filtros.</p>');
     }
     const nAgir = os.filter(o => proximoPasso(o).grupo === 'agir').length;
@@ -366,6 +381,13 @@
     ligarDrop($('#drop'));
     $('#fEtapa')?.addEventListener('change', e => { filtros.etapa = e.target.value; renderHome(); });
     $('#fCanal')?.addEventListener('change', e => { filtros.canal = e.target.value; renderHome(); });
+    $('#fAndamento')?.addEventListener('change', e => { filtros.andamento = e.target.checked; renderHome(); });
+    $('#fOrdemPadrao')?.addEventListener('click', () => { ordem.col = ''; renderHome(); });
+    $$('[data-ordem]').forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      const col = b.dataset.ordem; ordem.dir = ordem.col === col ? -ordem.dir : (col === 'pct' || col === 'upd' ? -1 : 1); ordem.col = col;
+      renderHome(); $('[data-ordem="' + col + '"]')?.focus();
+    }));
     $$('.lista tbody tr').forEach(tr => {
       const abrir = () => ir('#/os/' + encodeURIComponent(tr.dataset.id) + '/' + (tr.dataset.passo || 'briefing'));
       tr.addEventListener('click', abrir);
@@ -408,7 +430,7 @@
       head.innerHTML = '<div class="os-head-inner">' +
         '<div class="os-title-row"><div><h1 class="os-title" id="hTitulo"></h1>' +
         '<div class="os-meta"><label>Etapa <select id="hEtapa">' + C.ETAPAS.map(e => '<option>' + esc(e) + '</option>').join('') + '</select></label><span id="hCanais"></span><span class="muted" id="hPct"></span></div></div>' +
-        '<div class="os-actions"><button class="btn btn-quiet btn-sm" data-acao="reimportar" title="Ler de novo o PDF da OS (os campos lidos substituem os atuais)">Reimportar PDF</button><button class="btn btn-quiet btn-sm btn-danger" data-acao="excluir">Excluir</button></div></div>' +
+        '<div class="os-actions"><button class="btn btn-quiet btn-sm" data-acao="resumo" title="Resumo da OS para copiar (Markdown) ou imprimir em PDF">Exportar resumo</button><button class="btn btn-quiet btn-sm" data-acao="reimportar" title="Ler de novo o PDF da OS e escolher quais campos atualizar">Reimportar PDF</button><button class="btn btn-quiet btn-sm btn-danger" data-acao="excluir">Excluir</button></div></div>' +
         '<div id="hRegua"></div>' +
         '<nav class="steps" role="tablist">' + PASSOS.map(([id, nome], i) =>
           '<button class="step" role="tab" data-passo="' + id + '">' + (id === 'historico' ? '' : '<span class="n" data-num="' + (i + 1) + '"></span>') + '<span>' + nome + '</span><span class="cnt"></span></button>').join('') + '</nav></div>';
@@ -473,10 +495,35 @@
   }
 
   // ------------------------------------------------------- passo: briefing
+  // Para onde cada pendência leva: um campo do briefing ou outro passo da OS.
+  const ALVOS_DIAG = [
+    [/^Número do Hike não/, 'number'], [/^Título do caso/, 'title'], [/^Nenhum canal marcado/, 'canais'],
+    [/^Data de início/, 'start'], [/^Data de fim/, 'end'], [/^Taxonomia não informada|taxonomias, uma por canal|data da taxonomia|número do Hike na taxonomia/, 'taxonomy'],
+    [/^Centro de custo não|centro de custo da taxonomia/, 'cost'], [/^Grupo de controle/, 'controlGroup'], [/^Critérios de sucesso/, 'measurement'],
+    [/^Tipo de comunicação/, 'communicationChoice'], [/^Arquitetura Martech/, 'architecture'], [/^E-mail da estratégia/, 'strategyEmail'],
+    [/^Colunas adicionais/, 'extraColumns'], [/^O link da comunicação/, 'communicationLink'], [/horário 21:00/, 'start'],
+    [/^O PDF cortou/, 'description'], [/^Instrução em Comunicações/, 'passo:queries'],
+    [/^Copy de |^A copy de /, 'passo:copy'],
+    [/^Segmento ainda não|^O DBM não listou|^Campos marcados que não existem|^RCS: a flag|^Push: o opt-in|^E-mail: a coluna/, 'passo:queries'],
+  ];
+  const alvoDoDiagnostico = (t) => (ALVOS_DIAG.find(([re]) => re.test(t)) || [])[1] || '';
+  const NOME_PASSO = Object.fromEntries(PASSOS);
+  function irParaAlvo(o, alvo) {
+    if (alvo.startsWith('passo:')) { ir('#/os/' + encodeURIComponent(o.id) + '/' + alvo.slice(6)); return; }
+    const alvoEl = alvo === 'canais' ? $('.canal-tabs .canal-tab') : $('#f_' + alvo);
+    if (!alvoEl) { toast('Campo não encontrado nesta tela.'); return; }
+    const det = alvoEl.closest('details'); if (det) det.open = true;
+    alvoEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    alvoEl.focus({ preventScroll: true });
+  }
   function htmlDiag(o) {
     const d = diagnostico(o);
     const linhas = [].concat(d.bloq.map(t => ['bloq', 'Bloqueante', t]), d.aten.map(t => ['aten', 'Atenção', t]), d.info.map(t => ['info', 'Info', t]));
-    const lista = linhas.length ? '<div class="diag">' + linhas.map(([k, r, t]) => '<div class="diag-row"><span class="sev ' + k + '">' + r + '</span><span>' + esc(t) + '</span></div>').join('') + '</div>'
+    const botao = (t) => {
+      const a = alvoDoDiagnostico(t); if (!a) return '';
+      return '<button type="button" class="btn btn-quiet btn-sm diag-ir" data-ir="' + esc(a) + '">' + (a.startsWith('passo:') ? 'Abrir ' + esc(NOME_PASSO[a.slice(6)]) : 'Ir ao campo') + '</button>';
+    };
+    const lista = linhas.length ? '<div class="diag">' + linhas.map(([k, r, t]) => '<div class="diag-row"><span class="sev ' + k + '">' + r + '</span><span>' + esc(t) + '</span>' + botao(t) + '</div>').join('') + '</div>'
       : '<p class="diag-ok">' + ICONE_OK + ' Nenhuma pendência automática. Confira o PDF original antes de seguir.</p>';
     const rev = o.revisado
       ? '<div class="revisao ok"><span>Briefing revisado em ' + dataHora(o.revisado) + '.</span><button class="btn btn-sm btn-quiet" data-acao="desrevisar">Desfazer</button></div>'
@@ -518,7 +565,7 @@
     pintarModelo(o, el);
     const reDiag = () => { $('#diag').innerHTML = htmlDiag(o); pintarRetorno(); atualizarCabecalho(o); };
     $$('[data-f]', el).forEach(inp => {
-      inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar({ digitando: true }); });
+      inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; (o.editados = o.editados || {})[inp.dataset.f] = true; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar({ digitando: true }); });
       inp.addEventListener('change', () => { log(o, 'Campo editado', inp.dataset.f); salvar(); reDiag(); });
     });
     $$('[data-canal]', el).forEach(b => b.addEventListener('click', () => {
@@ -1018,8 +1065,14 @@
         if (existente && confirm('A OS ' + v.number + ' já está no app. Atualizar a existente com os dados deste PDF?\n\nCancelar cria uma OS separada.')) o = existente;
       }
       const nova = !o;
-      if (nova) { o = novaOS(); data.os.push(o); }
-      Object.assign(o, v);
+      let mudados = null;
+      if (nova) { o = novaOS(); data.os.push(o); Object.assign(o, v); }
+      else {
+        importando = null; render();
+        mudados = await escolherCamposReimportados(o, v, r.sources);
+        if (!mudados) { toast('Reimportação cancelada. Nada mudou.'); return; }
+        mudados.forEach(k => { o[k] = v[k]; if (o.editados) delete o.editados[k]; });
+      }
       o.channels = C.CANAIS.filter(c => canais.includes(c) || (o.channels || []).includes(c));
       o.copyOrigem = o.copyOrigem || {};
       const desc = G.copiaDaDescricao(o.description);
@@ -1048,11 +1101,13 @@
       });
       o.copyCandidatas = desc.candidatas;
       o.cortados = r.cortados || [];
-      o.sources = r.sources; o.comments = r.comments; o.otherChannels = r.outrosCanais; o.extractionMode = r.modo;
+      o.sources = nova ? r.sources : Object.assign({}, o.sources, Object.fromEntries((mudados || []).filter(k => r.sources[k]).map(k => [k, r.sources[k]])));
+      o.comments = r.comments; o.otherChannels = r.outrosCanais; o.extractionMode = r.modo;
       Object.entries(r.segment || {}).forEach(([k, val]) => { if (tem(val) && !tem(o.segment[k])) o.segment[k] = val; });
       if (!o.stage && v.stage) o.stage = v.stage;
       o.revisado = null;
-      log(o, nova ? 'OS criada pelo PDF' : 'PDF reimportado', file.name + ' · ' + (r.modo === 'ocr' ? 'OCR por célula' : 'camada de texto') + ' · ' + Object.keys(r.values).length + ' campos');
+      log(o, nova ? 'OS criada pelo PDF' : 'PDF reimportado', file.name + ' · ' + (r.modo === 'ocr' ? 'OCR por célula' : 'camada de texto') + ' · ' +
+        (nova ? Object.keys(r.values).length + ' campos' : (mudados.length ? 'campos atualizados: ' + mudados.map(rotuloCampo).join(', ') : 'nenhum campo alterado')));
       salvar();
       importando = null;
       toast('OS ' + (o.number || '') + ' lida' + (r.modo === 'ocr' ? ' por OCR: confira os campos.' : '.'));
@@ -1061,6 +1116,64 @@
       importando = null; render();
       toast('Não foi possível ler o PDF: ' + err.message + '. Crie a OS em branco e preencha à mão.');
     }
+  }
+
+  // ------------------------------------------------------------- reimportação com diff
+  const ROTULOS_EXTRAS = { stage: 'Etapa', taxonomyCount: 'Quantidade de taxonomias', otherInstructions: 'Comunicações – Outros', dateTimezoneWarning: 'Aviso de fuso nas datas' };
+  const rotuloCampo = (k) => ROTULOS_EXTRAS[k] || (C.GRUPOS_BRIEFING.flatMap(g => g.campos).find(f => f[0] === k) || [k, k])[1];
+  async function escolherCamposReimportados(o, v, fontes) {
+    const linhas = D.diffReimportacao(o, v);
+    if (!linhas.length) return [];
+    const r = await dialogo({
+      titulo: 'Reimportar PDF da OS ' + (o.number || ''),
+      corpo: '<p>Estes campos estão diferentes no PDF. Marcados por padrão: os vazios e os que vieram do PDF anterior sem edição sua. Edições feitas à mão ficam desmarcadas.</p>' +
+        '<div class="diff-tabela"><table><thead><tr><th scope="col"><span class="sr-only">Aplicar</span></th><th scope="col">Campo</th><th scope="col">Valor atual</th><th scope="col">Valor do PDF</th></tr></thead><tbody>' +
+        linhas.map(l => '<tr><td><input type="checkbox" name="c_' + esc(l.campo) + '" id="rc_' + esc(l.campo) + '"' + (l.marcado ? ' checked' : '') + '></td><th scope="row"><label for="rc_' + esc(l.campo) + '">' + esc(rotuloCampo(l.campo)) + '</label>' +
+          (l.editado ? '<span class="tag tag-falta">editado à mão</span>' : '') + '</th><td>' + (tem(l.atual) ? esc(l.atual) : '<span class="muted">vazio</span>') + '</td><td>' + esc(l.novo) + '</td></tr>').join('') +
+        '</tbody></table></div>',
+      botoes: [{ valor: 'aplicar', texto: 'Aplicar os marcados', primario: true }],
+    });
+    if (!r) return null;
+    return linhas.filter(l => r.campos['c_' + l.campo] === 'on').map(l => l.campo);
+  }
+
+  // ------------------------------------------------------------- exclusão com desfazer
+  function excluirOS(o) {
+    const i = data.os.indexOf(o);
+    sync.excluidas.add(o.id); data.os.splice(i, 1); salvarAgora();
+    ir('#/');
+    toast('OS ' + (o.number || o.title || '') + ' excluída.', { rotulo: 'Desfazer', fazer: () => {
+      sync.excluidas.delete(o.id); data.os.splice(Math.min(i, data.os.length), 0, o); sync.sujas.add(o.id); salvarAgora();
+      toast('Exclusão desfeita.'); render();
+    } });
+  }
+
+  // ------------------------------------------------------------- resumo da OS
+  function abrirResumo(o) {
+    const md = window.JKResumo.markdown(o);
+    const d = document.createElement('dialog');
+    d.className = 'dlg dlg-largo';
+    d.innerHTML = '<div class="dlg-conteudo"><h2>Resumo da OS ' + esc(o.number || '') + '</h2>' +
+      '<p class="hint">Evidência para o e-mail ao SMIT: identificação, nomes copiados, queries, copy validada, checklist com data e notas, e histórico. Não inclui credenciais nem nomes de pessoas.</p>' +
+      '<label class="sr-only" for="resumoMd">Resumo em Markdown</label><textarea id="resumoMd" class="mono resumo-md" readonly rows="18"></textarea>' +
+      '<div class="dlg-acoes"><button type="button" class="btn btn-primary" data-r="copiar">Copiar Markdown</button><button type="button" class="btn" data-r="imprimir">Imprimir ou salvar PDF</button><button type="button" class="btn btn-quiet" data-r="fechar">Fechar</button></div></div>';
+    document.body.appendChild(d);
+    d.querySelector('#resumoMd').value = md;
+    d.addEventListener('close', () => d.remove());
+    d.querySelector('[data-r=copiar]').addEventListener('click', async () => { await copiarTexto(md); log(o, 'Resumo exportado', 'Markdown copiado'); salvar(); toast('Resumo copiado.'); });
+    d.querySelector('[data-r=imprimir]').addEventListener('click', () => {
+      d.close();
+      const box = document.createElement('div'); box.id = 'impressao'; box.className = 'impressao';
+      box.innerHTML = window.JKResumo.paraHTML(md);
+      document.body.appendChild(box); document.body.classList.add('imprimindo');
+      const limpar = () => { box.remove(); document.body.classList.remove('imprimindo'); window.removeEventListener('afterprint', limpar); };
+      window.addEventListener('afterprint', limpar);
+      log(o, 'Resumo exportado', 'impressão/PDF'); salvar();
+      window.print();
+      setTimeout(() => { if (document.body.classList.contains('imprimindo') && !window.matchMedia('print').matches) limpar(); }, 1000);
+    });
+    d.querySelector('[data-r=fechar]').addEventListener('click', () => d.close());
+    d.showModal();
   }
 
   // ------------------------------------------------------------- diálogos
@@ -1178,6 +1291,8 @@
 
   // ------------------------------------------------------------- ações gerais
   document.addEventListener('click', e => {
+    const alvo = e.target.closest('[data-ir]');
+    if (alvo && osAtual()) { irParaAlvo(osAtual(), alvo.dataset.ir); return; }
     const b = e.target.closest('[data-acao]'); if (!b) return;
     const o = osAtual();
     switch (b.dataset.acao) {
@@ -1185,10 +1300,9 @@
       case 'reimportar': $('#pdfInput').dataset.alvo = o?.id || ''; $('#pdfInput').click(); break;
       case 'nova': criarEmBranco(); break;
       case 'excluir':
-        if (o && confirm('Excluir a OS ' + (o.number || o.title || '') + ' deste navegador? Isso não pode ser desfeito (a não ser por um backup).')) {
-          sync.excluidas.add(o.id); data.os = data.os.filter(x => x.id !== o.id); salvarAgora(); toast('OS excluída.'); ir('#/');
-        }
+        if (o) excluirOS(o);
         break;
+      case 'resumo': if (o) abrirResumo(o); break;
       case 'backup-agora': baixarBackupCompleto(); try { localStorage.setItem(BACKUP_KEY, agora()); } catch (e) { /* cheio */ } renderBackupInfo(); break;
       case 'recarregar': location.reload(); break;
       case 'manter-minha': sync.conflitos.forEach(id => sync.forcar.add(id)); salvarAgora(); break;

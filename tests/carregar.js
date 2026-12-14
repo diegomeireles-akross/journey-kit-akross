@@ -4,6 +4,8 @@ require('../conteudo.js');
 require('../geradores.js');
 require('../regras.js');
 require('../hike-extrator.js');
+require('../dados.js');
+require('../resumo.js');
 
 const C = globalThis.JKConteudo, G = globalThis.JKGeradores, R = globalThis.JKRegras, H = globalThis.HikeExtrator;
 
