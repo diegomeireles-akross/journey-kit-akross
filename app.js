@@ -273,6 +273,9 @@
     if ((o.otherChannels || []).length) info.push('A OS também pede canais fora do Journey Builder: ' + o.otherChannels.join(', ') + '.');
     if (o.taxonomyCount > 1) info.push('A OS tem ' + o.taxonomyCount + ' taxonomias, uma por canal: os nomes usam a base comum.');
     if (o.extractionMode === 'ocr') info.push('Campos lidos por OCR: confira taxonomia, centro de custo, datas e e-mails com o PDF.');
+    const duvidosos = Object.entries(o.sources || {}).filter(([k, f]) => f && f.conferir && !(o.editados || {})[k]).map(([k]) => (C.GRUPOS_BRIEFING.flatMap(g => g.campos).find(f => f[0] === k) || [k, k])[1]);
+    if (duvidosos.length) aten.push('OCR com baixa confiança em: ' + duvidosos.join(', ') + '. Confira com o PDF (os campos estão marcados com "conferir").');
+    if ((o.naoReconhecidos || []).length) info.push(o.naoReconhecidos.length + (o.naoReconhecidos.length > 1 ? ' campos do PDF não foram reconhecidos' : ' campo do PDF não foi reconhecido') + ': veja a lista no fim do briefing.');
     return { bloq, aten, info };
   }
 
@@ -567,11 +570,22 @@
       : '<div class="revisao"><span>Conferiu os campos com o PDF e tratou os bloqueantes?</span><button class="btn btn-sm btn-primary" data-acao="revisar">Marcar briefing como revisado</button></div>';
     return lista + rev;
   }
+  // Pares rótulo | valor do PDF que nenhum campo do app usou: ficam visíveis para a pessoa conferir.
+  function htmlNaoReconhecidos(o) {
+    const xs = o.naoReconhecidos || [];
+    if (!xs.length) return '';
+    return '<details class="grupo"><summary>Campos do PDF não reconhecidos <span class="hint">' + xs.length + '</span></summary>' +
+      '<p class="hint" style="margin:8px 0">O app não usa estes campos. Confira se algum traz informação da jornada (regra, filtro, copy) e copie para o campo certo.</p>' +
+      '<div class="diff-tabela"><table><thead><tr><th scope="col">Rótulo no PDF</th><th scope="col">Valor</th><th scope="col">Página</th></tr></thead><tbody>' +
+      xs.map(x => '<tr><th scope="row">' + esc(x.rotulo) + '</th><td>' + esc(x.valor) + (x.confianca != null && x.confianca < 70 ? ' <span class="tag tag-falta">OCR ' + esc(x.confianca) + '%</span>' : '') + '</td><td>' + esc(x.pagina) + '</td></tr>').join('') +
+      '</tbody></table></div><button type="button" class="btn btn-quiet btn-sm" id="copiarNaoRec" style="margin-top:8px">Copiar lista</button></details>';
+  }
   function pBriefing(o, el) {
     const campo = ([k, rot, op]) => {
       op = op || {};
       const v = o[k] ?? '';
-      const fonte = o.sources?.[k] ? ' <span class="fonte" title="' + esc(o.sources[k].snippet || '') + '">p.' + esc(o.sources[k].page) + '</span>' : '';
+      const fonte = o.sources?.[k] ? ' <span class="fonte" title="' + esc(o.sources[k].snippet || '') + '">p.' + esc(o.sources[k].page) + '</span>' +
+        (o.sources[k].conferir && !o.editados?.[k] ? ' <span class="tag tag-falta" title="O OCR leu este campo com confiança ' + esc(o.sources[k].confianca) + '%. Confira com o PDF.">conferir · OCR ' + esc(o.sources[k].confianca) + '%</span>' : '') : '';
       const cls = (op.mono ? 'mono ' : '') + (tem(v) ? '' : 'vazio-campo');
       const input = op.texto ? '<textarea id="f_' + k + '" data-f="' + k + '" class="' + cls + '" rows="3">' + esc(v) + '</textarea>'
         : '<input id="f_' + k + '" data-f="' + k + '" class="' + cls + '" value="' + esc(v) + '"' + (op.mono ? ' spellcheck="false"' : '') + '>';
@@ -585,6 +599,7 @@
       '<div class="canal-tabs" role="group" aria-label="Canais da OS">' + C.CANAIS.map(c => '<button class="canal-tab" aria-pressed="' + (o.channels || []).includes(c) + '" data-canal="' + c + '">' + esc(c) + '</button>').join('') + '</div></section>' +
       C.GRUPOS_BRIEFING.map(g => '<details class="grupo"' + (abertos.includes(g.titulo) ? ' open' : '') + '><summary>' + esc(g.titulo) +
         ' <span class="hint">' + g.campos.filter(([k]) => tem(o[k])).length + ' de ' + g.campos.length + ' preenchidos</span></summary><div class="grid">' + g.campos.map(campo).join('') + '</div></details>').join('') +
+      htmlNaoReconhecidos(o) +
       ((o.comments || []).length ? '<details class="grupo" open><summary>Comentários do Hike <span class="hint">' + o.comments.length + '</span></summary><div style="margin-top:8px">' +
         o.comments.map(c => '<div class="coment"><header>' + esc(c.author) + ' · ' + esc(c.date) + '</header><p>' + esc(c.text) + '</p></div>').join('') + '</div></details>' : '');
 
@@ -600,6 +615,7 @@
     pintarRetorno();
     ligarItensDinamico(o, boxRet, () => itensRet, () => { pintarRetorno(); atualizarCabecalho(o); });
     pintarModelo(o, el);
+    $('#copiarNaoRec', el)?.addEventListener('click', async () => { await copiarTexto(o.naoReconhecidos.map(x => x.rotulo + ': ' + x.valor + ' (p.' + x.pagina + ')').join('\n')); toast('Lista copiada.'); });
     const reDiag = () => { $('#diag').innerHTML = htmlDiag(o); pintarRetorno(); atualizarCabecalho(o); };
     $$('[data-f]', el).forEach(inp => {
       inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; (o.editados = o.editados || {})[inp.dataset.f] = true; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar({ digitando: true }); });
@@ -1154,12 +1170,13 @@
       });
       o.copyCandidatas = desc.candidatas;
       o.cortados = r.cortados || [];
+      o.naoReconhecidos = r.naoReconhecidos || [];
       o.sources = nova ? r.sources : Object.assign({}, o.sources, Object.fromEntries((mudados || []).filter(k => r.sources[k]).map(k => [k, r.sources[k]])));
       o.comments = r.comments; o.otherChannels = r.outrosCanais; o.extractionMode = r.modo;
       Object.entries(r.segment || {}).forEach(([k, val]) => { if (tem(val) && !tem(o.segment[k])) o.segment[k] = val; });
       if (!o.stage && v.stage) o.stage = v.stage;
       o.revisado = null;
-      log(o, nova ? 'OS criada pelo PDF' : 'PDF reimportado', file.name + ' · ' + (r.modo === 'ocr' ? 'OCR por célula' : 'camada de texto') + ' · ' +
+      log(o, nova ? 'OS criada pelo PDF' : 'PDF reimportado', file.name + ' · ' + (r.modo === 'ocr' ? 'OCR por célula' + (bruto.leitores > 1 ? ' (' + bruto.leitores + ' leitores)' : '') : 'camada de texto') + ' · ' + Math.round((bruto.ms || 0) / 1000) + ' s · ' +
         (nova ? Object.keys(r.values).length + ' campos' : (mudados.length ? 'campos atualizados: ' + mudados.map(rotuloCampo).join(', ') : 'nenhum campo alterado')));
       salvar();
       importando = null;

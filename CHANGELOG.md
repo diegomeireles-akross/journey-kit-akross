@@ -4,6 +4,12 @@ Mudanças de regra de negócio (taxonomias, shortcodes, limites de copy, formato
 
 ## Não publicado
 
+### Fase 5 — extrator de PDF
+- Memória: o PDF é lido página a página (renderiza, acha a grade, lê as células e libera canvas e tons de cinza antes da próxima). A decisão entre camada de texto e OCR vem de uma passada barata pelo texto de todas as páginas.
+- OCR com 1 a 3 leitores do Tesseract em paralelo (scheduler), conforme os núcleos da máquina; se faltar memória para os extras, segue com os que subiram. Medição na OS 106990 (3 páginas, máquina de 2 núcleos): antes 41,4 s; com 1 leitor 35,1 s; com 2 leitores 28,4 s; com 3 leitores 30,4 s. Tempo e número de leitores ficam no histórico da OS.
+- Transparência: "Campos do PDF não reconhecidos" (rótulo, valor e página, com botão de copiar) no fim do Briefing. Em OCR, cada campo guarda a confiança; abaixo de 70% aparece a marca "conferir · OCR N%" e um aviso no diagnóstico.
+- Limiares da grade (`tinta` 245, `tintaTexto` 160, `linhaMin` 45%, `bordaMin` 90%), número de leitores e confiança mínima em `CFG`, com comentário do que cada um significa. Valores iguais aos anteriores.
+
 ### Fase 4 — acessibilidade e UX
 - Contraste AA (4,5:1) para texto pequeno: `--ink-3` claro #75808a → #5f6a74, `--done` claro #16864f → #137544, `--ink-3` escuro #8794a0 → #95a2ae. Teste automático verifica todos os tokens de texto sobre os fundos nos dois temas.
 - Tema segue o sistema (`prefers-color-scheme`) enquanto a pessoa não escolher; o botão Tema tem `aria-pressed`.
