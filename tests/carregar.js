@@ -1,6 +1,7 @@
 // Carrega os scripts clássicos do app no Node (eles se registram em globalThis).
 // Ordem igual à do index.html.
 require('../canais.js');
+require('../html.js');
 require('../conteudo.js');
 require('../geradores.js');
 require('../regras.js');

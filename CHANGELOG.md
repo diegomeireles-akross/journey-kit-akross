@@ -4,6 +4,15 @@ Mudanças de regra de negócio (taxonomias, shortcodes, limites de copy, formato
 
 ## Não publicado
 
+### Fase 4 — acessibilidade e UX
+- Contraste AA (4,5:1) para texto pequeno: `--ink-3` claro #75808a → #5f6a74, `--done` claro #16864f → #137544, `--ink-3` escuro #8794a0 → #95a2ae. Teste automático verifica todos os tokens de texto sobre os fundos nos dois temas.
+- Tema segue o sistema (`prefers-color-scheme`) enquanto a pessoa não escolher; o botão Tema tem `aria-pressed`.
+- Abas no padrão WAI-ARIA nos passos da OS e nos canais (tablist/tab/tabpanel, `aria-controls`, setas, Home/End, tabindex móvel). Os canais do briefing são botões de alternar só com `aria-pressed`.
+- Foco preservado depois de redesenhos (checklist, itens copiáveis, abas de canal); ao trocar de passo pelo clique, o foco vai para o título do passo.
+- Fila: link real no título e no número de cada OS (a linha continua clicável); pontos de status dos canais com texto para leitor de tela ("ok", "sem texto", "com erro").
+- `html.js`: modelo de HTML com escape automático (`html\`…\``, `cru()`), com teste de `<`, `>`, aspas e `&`, para código novo. O HTML existente continua concatenado com `esc()`.
+- Respeita `prefers-reduced-motion`; foco visível em todos os controles.
+
 ### Fase 3 — regras de copy e consistência
 - **Regra nova (SMS):** detecção de GSM-7 × UCS-2 (160/153 e 70/67 caracteres por mensagem; tabela estendida conta 2) e estimativa de variáveis (`%%Campo%%`/`<<Campo>>`) por tamanho configurável por OS, padrão 15 (`SMS_TAMANHO_VARIAVEL`). Gera dois avisos novos (codificação UCS-2 e SMS em várias mensagens); o erro atual de acento e o limite literal de 160 continuam iguais. O contador mostra "com variáveis (estimado)", a codificação e o número de mensagens.
 - **Fonte única de canais (`canais.js`):** lista, ordem, sufixos e domínios corporativos. Mudança de comportamento: o aviso "e-mail da estratégia pode não ser corporativo" passou a aceitar os mesmos domínios da correção de e-mail do extrator (claro, akross, embratel, netservicos, globalhitss); antes aceitava só claro.com.br e akross.com.br.

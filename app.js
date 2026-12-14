@@ -140,6 +140,32 @@
     }
   }
 
+  // ------------------------------------------------------------------ foco e abas (WAI-ARIA)
+  // Redesenhos trocam o HTML inteiro de um trecho: comFoco() devolve o foco ao elemento equivalente.
+  const ATRIBUTOS_FOCO = ['id', 'data-copiar', 'data-alternar', 'data-campo', 'data-k', 'data-nota', 'data-n', 'data-ccanal', 'data-passo', 'data-c', 'data-f', 'data-usar', 'data-resp', 'data-ordem', 'data-canal'];
+  function chaveFoco(el) {
+    if (!el || el === document.body || !el.getAttribute) return null;
+    for (const a of ATRIBUTOS_FOCO) { const v = el.getAttribute(a); if (v) return a === 'id' ? '#' + CSS.escape(v) : '[' + a + '="' + CSS.escape(v) + '"]'; }
+    return null;
+  }
+  function comFoco(fn) {
+    const k = chaveFoco(document.activeElement);
+    fn();
+    if (k && (!document.activeElement || document.activeElement === document.body)) { const el = document.querySelector(k); if (el) el.focus({ preventScroll: true }); }
+  }
+  // Abas: setas esquerda/direita, Home e End movem o foco e ativam a aba (ativação automática).
+  function ligarAbas(lista, ativar) {
+    lista.addEventListener('keydown', e => {
+      const abas = $$('[role="tab"]', lista); const i = abas.indexOf(document.activeElement); if (i < 0) return;
+      const alvo = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: abas.length - 1 }[e.key];
+      if (alvo === undefined) return;
+      e.preventDefault();
+      const aba = abas[(alvo + abas.length) % abas.length];
+      aba.focus(); ativar(aba, true);
+    });
+  }
+  let focoNaAba = false; // a troca de passo veio do teclado na lista de abas: o foco fica na aba
+
   // ------------------------------------------------------------------ rotas
   function lerRota() {
     const m = location.hash.match(/^#\/os\/([^/]+)(?:\/(\w+))?/);
@@ -147,7 +173,15 @@
     return { view: 'home' };
   }
   function ir(hash) { if (location.hash === hash) render(); else location.hash = hash; }
-  window.addEventListener('hashchange', () => { rota = lerRota(); render(); $('#main').scrollTo?.(0, 0); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => {
+    const antes = rota;
+    rota = lerRota(); render(); $('#main').scrollTo?.(0, 0); window.scrollTo(0, 0);
+    // Entre passos da mesma OS, o foco vai para o título do passo (salvo quando veio das setas na lista de abas).
+    if (rota.view === 'os' && antes.view === 'os' && antes.id === rota.id && antes.passo !== rota.passo && !focoNaAba) {
+      const t = $('#osPage .passo-conteudo h2') || $('#osPage h2'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); }
+    } else if (rota.view !== antes.view || rota.id !== antes.id) { const t = $('#main h1'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } }
+    focoNaAba = false;
+  });
 
   // --------------------------------------------------------- cálculos da OS
   // Regras puras (testáveis no Node) ficam em regras.js.
@@ -353,7 +387,8 @@
       const comparar = ordem.col ? (a, b) => { const x = CHAVE[ordem.col](a), y = CHAVE[ordem.col](b); return (x < y ? -1 : x > y ? 1 : 0) * ordem.dir || porPrazo(a, b); } : porPrazo;
       const linha = ({ o, n, pz, pct }) => {
         const vg = vigencia(o);
-        return '<tr data-id="' + esc(o.id) + '" data-passo="' + n.passo + '" tabindex="0"><td class="num">' + esc(o.number || '—') + '</td><td><div class="tit-os">' + esc(o.title || 'Sem título') + '</div><div class="hint">' + esc(o.stage || '—') + ' · ' + (o.channels || []).join(', ') + '</div>' +
+        const href = '#/os/' + encodeURIComponent(o.id) + '/' + (n.passo || 'briefing');
+        return '<tr data-id="' + esc(o.id) + '" data-passo="' + n.passo + '"><td class="num"><a href="' + esc(href) + '" tabindex="-1">' + esc(o.number || '—') + '</a></td><td><div class="tit-os"><a href="' + esc(href) + '">' + esc(o.title || 'Sem título') + '</a></div><div class="hint">' + esc(o.stage || '—') + ' · ' + (o.channels || []).join(', ') + '</div>' +
           (vg ? '<div class="vig ' + vg.cls + '">' + esc(vg.txt) + '</div>' : '') + '</td>' +
           '<td class="prox">' + esc(n.texto) + '</td><td class="col-opc ' + pz.cls + '">' + esc(pz.txt) + '</td><td><span class="prog"><i><b style="width:' + pct + '%"></b></i>' + pct + '%</span></td><td class="col-opc quando">' + esc(o.updated ? dataHora(o.updated) : '—') + '</td></tr>';
       };
@@ -390,8 +425,8 @@
     }));
     $$('.lista tbody tr').forEach(tr => {
       const abrir = () => ir('#/os/' + encodeURIComponent(tr.dataset.id) + '/' + (tr.dataset.passo || 'briefing'));
-      tr.addEventListener('click', abrir);
-      tr.addEventListener('keydown', e => { if (e.key === 'Enter') abrir(); });
+      // A linha inteira continua clicável; o teclado usa o link do título (um só ponto de foco por linha).
+      tr.addEventListener('click', e => { if (!e.target.closest('a, button, input, select')) abrir(); });
     });
   }
   function ligarDrop(el) {
@@ -404,7 +439,7 @@
   // ------------------------------------------------------------------ a OS
   function renderOS(o) {
     document.title = (o.number ? o.number + ' · ' : '') + 'Jornadas Akross';
-    if (!$('#osHead') || $('#osHead').dataset.os !== o.id) $('#main').innerHTML = '<header class="os-head" id="osHead"></header><div class="page" id="osPage"></div>';
+    if (!$('#osHead') || $('#osHead').dataset.os !== o.id) $('#main').innerHTML = '<header class="os-head" id="osHead"></header><div class="page" id="osPage" role="tabpanel"></div>';
     renderHead(o);
     renderPasso(o);
   }
@@ -432,10 +467,11 @@
         '<div class="os-meta"><label>Etapa <select id="hEtapa">' + C.ETAPAS.map(e => '<option>' + esc(e) + '</option>').join('') + '</select></label><span id="hCanais"></span><span class="muted" id="hPct"></span></div></div>' +
         '<div class="os-actions"><button class="btn btn-quiet btn-sm" data-acao="resumo" title="Resumo da OS para copiar (Markdown) ou imprimir em PDF">Exportar resumo</button><button class="btn btn-quiet btn-sm" data-acao="reimportar" title="Ler de novo o PDF da OS e escolher quais campos atualizar">Reimportar PDF</button><button class="btn btn-quiet btn-sm btn-danger" data-acao="excluir">Excluir</button></div></div>' +
         '<div id="hRegua"></div>' +
-        '<nav class="steps" role="tablist">' + PASSOS.map(([id, nome], i) =>
-          '<button class="step" role="tab" data-passo="' + id + '">' + (id === 'historico' ? '' : '<span class="n" data-num="' + (i + 1) + '"></span>') + '<span>' + nome + '</span><span class="cnt"></span></button>').join('') + '</nav></div>';
+        '<div class="steps" role="tablist" aria-label="Passos da OS">' + PASSOS.map(([id, nome], i) =>
+          '<button class="step" role="tab" id="aba_' + id + '" aria-controls="osPage" tabindex="-1" data-passo="' + id + '">' + (id === 'historico' ? '' : '<span class="n" data-num="' + (i + 1) + '"></span>') + '<span>' + nome + '</span><span class="cnt"></span></button>').join('') + '</div></div>';
       $('#hEtapa').addEventListener('change', e => { const x = osAtual(); if (!x) return; x.stage = e.target.value; log(x, 'Etapa', x.stage); salvar(); renderSidebar(); });
       $$('#osHead [data-passo]').forEach(b => b.addEventListener('click', () => ir('#/os/' + encodeURIComponent(head.dataset.os) + '/' + b.dataset.passo)));
+      ligarAbas($('#osHead .steps'), (b) => { focoNaAba = true; ir('#/os/' + encodeURIComponent(head.dataset.os) + '/' + b.dataset.passo); });
     }
     const p = progresso(o), d = diagnostico(o);
     const cs = o.channels || [];
@@ -460,7 +496,7 @@
       const espera = !e.ok && guiaEtapa(o).espera.includes(b.dataset.passo);
       if (espera) e.cnt = 'aguarda etapa';
       b.classList.toggle('ok', !!e.ok); b.classList.toggle('alerta', !!e.alerta && !espera); b.classList.toggle('espera', espera);
-      b.setAttribute('aria-selected', String(rota.passo === b.dataset.passo));
+      b.setAttribute('aria-selected', String(rota.passo === b.dataset.passo)); b.tabIndex = rota.passo === b.dataset.passo ? 0 : -1;
       const n = b.querySelector('.n'); if (n) n.textContent = e.ok ? '✓' : n.dataset.num;
       b.querySelector('.cnt').textContent = e.cnt || '';
     });
@@ -470,7 +506,8 @@
   function renderPasso(o) {
     const fn = { briefing: pBriefing, nomes: pNomes, queries: pQueries, copy: pCopy, checklist: pChecklist, ativacao: pAtivacao, historico: pHistorico }[rota.passo] || pBriefing;
     $('#osPage').innerHTML = (importando && rota.view === 'os' ? blocoImportando() : '') + htmlGuiaEtapa(o, rota.passo);
-    const div = document.createElement('div'); $('#osPage').appendChild(div); fn(o, div);
+    $('#osPage').setAttribute('aria-labelledby', 'aba_' + rota.passo);
+    const div = document.createElement('div'); div.className = 'passo-conteudo'; $('#osPage').appendChild(div); fn(o, div);
   }
 
   function htmlGuiaEtapa(o, passo) {
@@ -545,7 +582,7 @@
       '<section class="sec"><div class="sec-head"><div><h2>Diagnóstico da OS</h2><p>O que falta ou diverge no briefing, por gravidade.</p></div></div><div id="diag">' + htmlDiag(o) + '</div><div id="retorno"></div></section>' +
       '<section class="sec"><details class="modelo" id="modelo"><summary>Usar outra OS como modelo</summary><div id="modeloCorpo"></div></details></section>' +
       '<section class="sec"><div class="sec-head"><div><h2>Canais</h2><p>Definem as atividades, os campos da query e as regras de copy.</p></div></div>' +
-      '<div class="canal-tabs" role="group" aria-label="Canais da OS">' + C.CANAIS.map(c => '<button class="canal-tab" aria-pressed="' + (o.channels || []).includes(c) + '" aria-selected="' + (o.channels || []).includes(c) + '" data-canal="' + c + '">' + esc(c) + '</button>').join('') + '</div></section>' +
+      '<div class="canal-tabs" role="group" aria-label="Canais da OS">' + C.CANAIS.map(c => '<button class="canal-tab" aria-pressed="' + (o.channels || []).includes(c) + '" data-canal="' + c + '">' + esc(c) + '</button>').join('') + '</div></section>' +
       C.GRUPOS_BRIEFING.map(g => '<details class="grupo"' + (abertos.includes(g.titulo) ? ' open' : '') + '><summary>' + esc(g.titulo) +
         ' <span class="hint">' + g.campos.filter(([k]) => tem(o[k])).length + ' de ' + g.campos.length + ' preenchidos</span></summary><div class="grid">' + g.campos.map(campo).join('') + '</div></details>').join('') +
       ((o.comments || []).length ? '<details class="grupo" open><summary>Comentários do Hike <span class="hint">' + o.comments.length + '</span></summary><div style="margin-top:8px">' +
@@ -572,7 +609,7 @@
       const c = b.dataset.canal; const on = !(o.channels || []).includes(c);
       o.channels = on ? C.CANAIS.filter(x => x === c || o.channels.includes(x)) : o.channels.filter(x => x !== c);
       log(o, 'Canais', o.channels.join(', ') || 'nenhum'); salvar();
-      b.setAttribute('aria-selected', on); b.setAttribute('aria-pressed', on);
+      b.setAttribute('aria-pressed', on);
       reDiag();
     }));
   }
@@ -649,6 +686,8 @@
   // Versão do ligarItens que consulta a lista atual a cada evento (a lista muda quando a taxonomia muda).
   function ligarItensDinamico(o, raiz, obterItens, aoMudar) {
     const achar = (id) => obterItens().find(i => i.id === id);
+    const aoMudarOriginal = aoMudar;
+    aoMudar = () => comFoco(aoMudarOriginal);
     raiz.addEventListener('click', async e => {
       const b = e.target.closest('[data-copiar],[data-alternar]'); if (!b || !raiz.contains(b)) return;
       const it = achar(b.dataset.copiar || b.dataset.alternar); if (!it) return;
@@ -773,6 +812,7 @@
     if (!cs.length) { el.innerHTML = '<section class="sec"><p class="muted">Marque os canais da OS no passo Briefing.</p></section>'; return; }
     let canal = canalCopyAtivo[o.id] && cs.includes(canalCopyAtivo[o.id]) ? canalCopyAtivo[o.id] : cs[0];
     const estadoCanal = (c) => copyVazia(o, c) ? 'vazio' : (problemasCopy(o, c).some(r => r[0] === 'erro') ? 'erro' : '');
+    const TEXTO_ESTADO = { vazio: 'sem texto: ', erro: 'com erro: ', '': 'ok: ' };
     const desenhar = () => {
       const regra = C.COPY[canal]; const v = o.copies[canal] = o.copies[canal] || {};
       const tipo = tipoDe(o, canal), opcoes = C.TIPOS_CANAL[canal] || [];
@@ -780,10 +820,10 @@
       const guia = C.GUIA[chave] || [];
       const trechos = C.TRECHOS[chave] || [];
       const sintaxe = canal === 'WibPush' ? 'O WibPush não aceita variáveis.' : (tipo === 'custom' ? 'Variáveis: <<Campo>> com o nome exato da coluna (diferencia maiúsculas).' : 'Variáveis: %%Campo%% com o nome exato da coluna.');
-      el.innerHTML = '<section class="sec"><div class="canal-tabs" role="tablist" aria-label="Canais">' + cs.map(c => '<button class="canal-tab" role="tab" aria-selected="' + (c === canal) + '" data-ccanal="' + c + '"><span class="dot ' + estadoCanal(c) + '"></span>' + esc(c) + ' <span class="hint" style="color:inherit;opacity:.75">' + (tipoDe(o, c) === 'custom' ? 'custom' : 'nativo') + '</span></button>').join('') + '</div>' +
+      el.innerHTML = '<section class="sec"><div class="canal-tabs" role="tablist" aria-label="Canais">' + cs.map(c => '<button class="canal-tab" role="tab" id="abaCanal_' + esc(c) + '" aria-controls="painelCanal" aria-selected="' + (c === canal) + '" tabindex="' + (c === canal ? 0 : -1) + '" data-ccanal="' + c + '"><span class="dot ' + estadoCanal(c) + '" aria-hidden="true"></span><span class="sr-only dot-txt">' + TEXTO_ESTADO[estadoCanal(c)] + '</span>' + esc(c) + ' <span class="hint" style="color:inherit;opacity:.75">' + (tipoDe(o, c) === 'custom' ? 'custom' : 'nativo') + '</span></button>').join('') + '</div>' +
         (opcoes.length > 1 ? '<div class="tipo-sel" role="radiogroup" aria-label="Tipo de atividade">' + opcoes.map(t => '<label><input type="radio" name="tipo" value="' + t + '"' + (t === tipo ? ' checked' : '') + '> ' + (t === 'custom' ? 'Custom Activity' : 'Atividade nativa') + '</label>').join('') + '</div>' : '') +
         '</section>' +
-        '<section class="sec"><div class="sec-head"><div><h2>Copy de ' + esc(canal) + '</h2><p>' + esc(sintaxe) + '</p></div></div>' +
+        '<section class="sec" id="painelCanal" role="tabpanel" aria-labelledby="abaCanal_' + esc(canal) + '"><div class="sec-head"><div><h2>Copy de ' + esc(canal) + '</h2><p>' + esc(sintaxe) + '</p></div></div>' +
         '<div class="copy-layout"><div class="grid" style="grid-template-columns:1fr">' + regra.partes.map(([k, rot, op]) =>
           '<div class="f"><div class="lab"><label for="c_' + k + '">' + esc(rot) + '</label><span class="contador" id="cnt_' + k + '"></span></div>' +
           ((op.linhas || 1) > 1 ? '<textarea id="c_' + k + '" data-c="' + k + '" rows="' + op.linhas + '"' + (op.mono ? ' class="mono"' : '') + '>' + esc(v[k] || '') + '</textarea>' : '<input id="c_' + k + '" data-c="' + k + '" value="' + esc(v[k] || '') + '"' + (op.mono ? ' class="mono"' : '') + '>') + '</div>').join('') +
@@ -807,7 +847,7 @@
         });
         const r = problemasCopy(o, canal);
         $('#cRes', el).innerHTML = copyVazia(o, canal) ? '<div class="note">Sem texto ainda.</div>' : (r.length ? r.map(([t, m]) => '<div class="note ' + t + '">' + esc(m) + '</div>').join('') : '<div class="note" style="border-left-color:var(--done)">Dentro das regras do canal.</div>');
-        $$('[data-ccanal]', el).forEach(b => { b.querySelector('.dot').className = 'dot ' + estadoCanal(b.dataset.ccanal); });
+        $$('[data-ccanal]', el).forEach(b => { const e = estadoCanal(b.dataset.ccanal); b.querySelector('.dot').className = 'dot ' + e; b.querySelector('.dot-txt').textContent = TEXTO_ESTADO[e]; });
       };
       atualizar();
       if (trechos.length) {
@@ -828,7 +868,9 @@
       }));
       $('#cTamVar', el)?.addEventListener('input', e => { o.tamVariavel = e.target.value === '' ? '' : Math.max(0, Number(e.target.value) || 0); salvar({ digitando: true }); atualizar(); });
       $$('input[name="tipo"]', el).forEach(r => r.addEventListener('change', () => { o.tipos[canal] = r.value; log(o, 'Tipo de atividade', canal + ': ' + r.value); salvar(); desenhar(); renderHead(o); }));
-      $$('[data-ccanal]', el).forEach(b => b.addEventListener('click', () => { canal = canalCopyAtivo[o.id] = b.dataset.ccanal; desenhar(); }));
+      const trocar = (b) => { canal = canalCopyAtivo[o.id] = b.dataset.ccanal; desenhar(); $('[data-ccanal="' + CSS.escape(canal) + '"]', el)?.focus(); };
+      $$('[data-ccanal]', el).forEach(b => b.addEventListener('click', () => trocar(b)));
+      ligarAbas($('.canal-tabs[role="tablist"]', el), trocar);
     };
     desenhar();
   }
@@ -849,7 +891,8 @@
 
   // ------------------------------------------------------ passo: checklist
   function pChecklist(o, el) {
-    const desenhar = () => {
+    const desenhar = () => comFoco(desenharSemFoco);
+    const desenharSemFoco = () => {
       const secs = itensChecklist(o);
       el.innerHTML = '<section class="sec"><div class="sec-head"><div><h2>Checklist de construção e ativação</h2><p>Baseado no manual, no checklist de ativação do SMIT e no vídeo "Antes de ativar a jornada".</p></div></div>' +
         secs.map(s => { const f = s.itens.filter(i => o.checks[i.id]?.done).length; return '<div class="chk-sec"><h3>' + esc(s.titulo) + '<span class="pill' + (f === s.itens.length ? ' ok' : '') + '">' + f + '/' + s.itens.length + '</span></h3><div class="chk-list">' +
@@ -1326,10 +1369,15 @@
   $('#btnNova').addEventListener('click', criarEmBranco);
   $('#pdfInput').addEventListener('change', e => { const f = e.target.files[0]; const alvo = e.target.dataset.alvo || null; e.target.value = ''; if (f) importarPDF(f, alvo); });
   $('#busca').addEventListener('input', renderSidebar);
+  // Tema: sem escolha salva, segue o sistema (tema.js); o botão grava a escolha e indica o estado em aria-pressed.
+  const atualizarBotaoTema = () => { const escuro = document.documentElement.dataset.theme === 'dark'; $('#btnTema').setAttribute('aria-pressed', String(escuro)); $('#btnTema').title = escuro ? 'Tema escuro ligado: clique para usar o claro' : 'Tema claro: clique para usar o escuro'; };
   $('#btnTema').addEventListener('click', () => {
     const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark';
     try { localStorage.setItem('akross_theme', d.dataset.theme); } catch (e) { /* sem armazenamento */ }
+    atualizarBotaoTema();
   });
+  window.addEventListener('jk-tema', atualizarBotaoTema);
+  atualizarBotaoTema();
   $('#btnBackup').addEventListener('click', backup);
   $('#btnRestaurar').addEventListener('click', () => $('#jsonInput').click());
   $('#jsonInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restaurar(f); });
