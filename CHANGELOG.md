@@ -4,6 +4,13 @@ Mudanças de regra de negócio (taxonomias, shortcodes, limites de copy, formato
 
 ## Não publicado
 
+### Fase 3 — regras de copy e consistência
+- **Regra nova (SMS):** detecção de GSM-7 × UCS-2 (160/153 e 70/67 caracteres por mensagem; tabela estendida conta 2) e estimativa de variáveis (`%%Campo%%`/`<<Campo>>`) por tamanho configurável por OS, padrão 15 (`SMS_TAMANHO_VARIAVEL`). Gera dois avisos novos (codificação UCS-2 e SMS em várias mensagens); o erro atual de acento e o limite literal de 160 continuam iguais. O contador mostra "com variáveis (estimado)", a codificação e o número de mensagens.
+- **Fonte única de canais (`canais.js`):** lista, ordem, sufixos e domínios corporativos. Mudança de comportamento: o aviso "e-mail da estratégia pode não ser corporativo" passou a aceitar os mesmos domínios da correção de e-mail do extrator (claro, akross, embratel, netservicos, globalhitss); antes aceitava só claro.com.br e akross.com.br.
+- **Leitura de taxonomia:** o sufixo `WPS` é reconhecido como WibPush (visto na OS 107035). Antes, o OCR o aproximava de `WPP` e marcava WhatsApp por engano. Os nomes gerados continuam com `_WIB`. A confirmar com o time qual é o sufixo oficial.
+- `RULES_VERSION` e `RULES_REVIEWED_AT` em `conteudo.js`, exibidos no rodapé. O aviso do conflito de shortcode 6885 × 6887 aparece no painel de SMS do passo Canais.
+- **Query:** opção "Amostra aleatória (ORDER BY NEWID())", desligada por padrão e só com TOP. Sem ela, o SQL gerado é idêntico ao anterior.
+
 ### Fase 2 — fluxo de trabalho
 - "Exportar resumo" na OS: Markdown copiável e versão para impressão/PDF com identificação, nomes copiados (com data), queries finais, copy com o resultado da validação, checklist com data e notas, e histórico. Sem credenciais e sem nomes de pessoas.
 - Reimportar PDF mostra a tabela campo | valor atual | valor do PDF com caixa por linha. Vêm marcados os campos vazios e os lidos do PDF anterior sem edição; edições à mão ficam desmarcadas. O histórico registra os campos alterados. Campos editados à mão passam a ser registrados em `o.editados`.

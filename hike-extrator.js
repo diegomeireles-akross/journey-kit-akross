@@ -301,7 +301,8 @@
     lista.forEach(x => { const dd = distancia(c, x); if (dd < dist) { dist = dd; melhor = x; } });
     return melhor || c;
   }
-  const SUFIXOS = ['SMS', 'RCS', 'PSH', 'EML', 'WPP', 'WIB'];
+  const K = global.JKCanais; // canais e domínios: canais.js
+  const SUFIXOS = Object.keys(K.CANAL_DO_SUFIXO);
   const soDigitos = (t) => String(t).toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/\D/g, '');
   // Corrige uma ou mais taxonomias lidas por OCR usando o que se sabe da OS e votação entre as linhas.
   function corrigirTaxonomias(texto, ctx) {
@@ -335,7 +336,7 @@
   // O OCR costuma ler "@" como "(Q", "(D" ou "©" e separar pontos com espaço.
   function corrigirEmail(e) {
     let s = String(e || '').replace(/\s+/g, '');
-    const dominio = '(?=(?:claro|akross|embratel|netservicos|globalhitss)[\\w.-]*\\.com)';
+    const dominio = '(?=(?:' + K.DOMINIOS_CORPORATIVOS.join('|') + ')[\\w.-]*\\.com)';
     s = s.replace(/[(\[{][A-Za-z©]?@/, '@');
     if (!s.includes('@')) s = s.replace(new RegExp('[(\\[{][A-Za-z©]?' + dominio, 'i'), '@');
     if (!s.includes('@')) s = s.replace(new RegExp('©?' + dominio, 'i'), '@');
@@ -460,7 +461,7 @@
     const escolha = values.communicationChoice || '';
     [['SMS', /\bSMS\b/i], ['RCS', /\bRCS\b/i], ['E-mail', /e-?mail/i], ['Push', /\bpush\b/i], ['WhatsApp', /whats\s?app/i], ['WibPush', /wib\s?push/i]]
       .forEach(([c, re]) => { if (re.test(escolha)) canais.add(c); });
-    const CANAL_SUF = { EML: 'E-mail', SMS: 'SMS', RCS: 'RCS', PSH: 'Push', WPP: 'WhatsApp', WIB: 'WibPush' };
+    const CANAL_SUF = K.CANAL_DO_SUFIXO;
     const suf = CANAL_SUF[String(values.taxonomy || '').split('_').pop()];
     if (suf) canais.add(suf);
     sufixosTax.forEach(x => canais.add(CANAL_SUF[x]));

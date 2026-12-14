@@ -44,7 +44,35 @@
       if (op.max && n > op.max) r.push(['erro', rot + ': ' + n + ' caracteres (máximo ' + op.max + ').']);
       if (op.palavras) { const w = (v[k] || '').trim() ? v[k].trim().split(/\s+/).length : 0; if (w > op.palavras) r.push(['aviso', rot + ': ' + w + ' palavras (referência ' + op.palavras + ').']); }
     });
-    return r.concat(regra.regras(v), C.REGRA_LINK(Object.values(v).join(' ')), problemasVariaveis(o, canal));
+    return r.concat(regra.regras(v), canal === 'SMS' ? problemasSMS(o) : [], C.REGRA_LINK(Object.values(v).join(' ')), problemasVariaveis(o, canal));
+  }
+  // ------------------------------------------------------------------ SMS: codificação e mensagens
+  // GSM-7 (alfabeto padrão do SMS): 160 caracteres numa mensagem, 153 por parte quando é longa.
+  // Qualquer caractere fora dele (ex.: á, ã, ç, ê, õ, emoji) muda a mensagem toda para UCS-2: 70 e 67.
+  const GSM7 = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+  const GSM7_EXT = '^{}\\[~]|€\f'; // contam 2 caracteres cada
+  const RE_VARIAVEL = /%%[A-Za-z0-9_]+%%|<<\$?[A-Za-z0-9_]+\$?>>/g;
+  function smsSegmentos(texto, tamanhoVariavel) {
+    const t = String(texto || '');
+    const tam = Math.max(0, Number(tamanhoVariavel) || 0);
+    const variaveis = (t.match(RE_VARIAVEL) || []).length;
+    const semVar = t.replace(RE_VARIAVEL, '');
+    const foraGsm = [...new Set([...semVar].filter(ch => !GSM7.includes(ch) && !GSM7_EXT.includes(ch)))];
+    const ucs2 = foraGsm.length > 0;
+    const unidades = (s) => ucs2 ? s.length : [...s].reduce((n, ch) => n + (GSM7_EXT.includes(ch) ? 2 : 1), 0);
+    const estimado = unidades(semVar) + variaveis * tam;
+    const [unico, parte] = ucs2 ? [70, 67] : [160, 153];
+    return { codificacao: ucs2 ? 'UCS-2' : 'GSM-7', foraGsm, literal: t.length, variaveis, estimado, limite: unico,
+      mensagens: estimado === 0 ? 0 : (estimado <= unico ? 1 : Math.ceil(estimado / parte)) };
+  }
+  const tamanhoVariavel = (o) => (o.tamVariavel === undefined || o.tamVariavel === '') ? C.SMS_TAMANHO_VARIAVEL : Number(o.tamVariavel);
+  function problemasSMS(o) {
+    const s = smsSegmentos((o.copies.SMS || {}).texto, tamanhoVariavel(o));
+    const r = [];
+    if (!s.literal) return r;
+    if (s.codificacao === 'UCS-2') r.push(['aviso', 'Codificação UCS-2 por causa de ' + s.foraGsm.slice(0, 5).map(ch => '"' + ch + '"').join(', ') + ': o limite cai para 70 caracteres por mensagem (67 em mensagens longas).']);
+    if (s.mensagens > 1) r.push(['aviso', 'Com ' + s.estimado + ' caracteres' + (s.variaveis ? ' (variáveis estimadas em ' + tamanhoVariavel(o) + ' cada)' : '') + ', o SMS vai em ' + s.mensagens + ' mensagens em ' + s.codificacao + ', cobradas uma a uma.']);
+    return r;
   }
   function problemasVariaveis(o, canal) {
     if (canal === 'WibPush') return [];
@@ -67,7 +95,7 @@
   const quarentenaEfetiva = (o) => (o.query.quarentena === undefined || o.query.quarentena === '') ? 7 : o.query.quarentena;
   function queriesDaOS(o) {
     const colunas = camposDaOS(o).filter(c => c.marcado).map(c => c.expr);
-    const q = G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: topEfetivo(o), quarentena: quarentenaEfetiva(o), numero: o.number });
+    const q = G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: topEfetivo(o), quarentena: quarentenaEfetiva(o), numero: o.number, aleatorio: !!o.query.aleatorio });
     const faltam = camposInexistentes(o);
     if (q.disparo && faltam.length) q.avisos.unshift('ERRO: estes campos marcados não existem no segmento e a query vai falhar: ' + faltam.join(', ') + '. Desmarque ou corrija o nome.');
     return q;
@@ -84,5 +112,5 @@
   }
   const marcado = (o, id, valor) => !!valor && o.copiados[id]?.valor === valor;
 
-  global.JKRegras = { nomesDaOS, topEfetivo, quarentenaEfetiva, queriesDaOS, camposInexistentes, itensQuery, marcado, idCanal, mapaIdsAntigosDoChecklist, tipoDe, camposDaOS, itensChecklist, problemasCopy, problemasVariaveis, copyVazia };
+  global.JKRegras = { smsSegmentos, tamanhoVariavel, nomesDaOS, topEfetivo, quarentenaEfetiva, queriesDaOS, camposInexistentes, itensQuery, marcado, idCanal, mapaIdsAntigosDoChecklist, tipoDe, camposDaOS, itensChecklist, problemasCopy, problemasVariaveis, copyVazia };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -39,7 +39,7 @@
     ],
   }, global.JK_CONFIG_LOCAL || {});
 
-  const CANAIS = ['E-mail', 'SMS', 'RCS', 'Push', 'WhatsApp', 'WibPush'];
+  const CANAIS = global.JKCanais.LISTA; // fonte única: canais.js
 
   const ETAPAS = ['Escrevendo Requisito Funcional', 'Aprovação Time Produto', 'Aprovação GOV Martech', 'Debriefing Responsável Fábrica',
     'Refinamento Data Cloud', 'Aguardando Dados', 'Criando Segmento Data Cloud', 'Liberação de Credenciais', 'Campanha em Desenvolvimento',
@@ -131,6 +131,14 @@
     WibPush: ['TemplateCode da iMusica, só Android com opt-in, texto estático sem acento, emoji ou variável, sufixo _WIB.'],
     WhatsApp: ['Template aprovado pela Meta com opção "envie sair", Sender Profile final ' + CONFIG.SENDER_PROFILE_FINAL + ', telefone com 55 e plano de aquecimento para volumes altos.'],
   };
+
+  // Versão das regras deste arquivo (exibida no rodapé). Atualize quando mudar qualquer regra.
+  const RULES_VERSION = '2026.12.1';
+  const RULES_REVIEWED_AT = '2026-12-14';
+  // SMS: tamanho estimado de cada variável (%%Campo%% ou <<Campo>>) na contagem de mensagens. Editável por OS.
+  const SMS_TAMANHO_VARIAVEL = 15;
+  // Avisos de regra que precisam ficar visíveis enquanto não houver confirmação do time.
+  const AVISO_SHORTCODE = 'Shortcode: o Manual e a Colinha usam ' + CONFIG.SHORTCODE_CLARO + ' para CELULAR CLAROMOVEL, mas o vídeo 03 mostra ' + CONFIG.SHORTCODE_VIDEO + '. Confirme o vigente antes de configurar.';
 
   // Regras de copy. partes: campos da mensagem; max: limite rígido; alerta: limite de leitura.
   const SEM_ACENTO = /[À-ÿ]/;
@@ -320,5 +328,5 @@
   ];
   const AVISO_EVIDENCIAS = 'A versão oficial da jornada deve ser um draft gerado a partir da versão de teste. Os testes não devem se limitar às comunicações: é obrigatório validar se o comportamento do fluxo está de acordo com o esperado, possibilitando a identificação e a correção de eventuais erros de configuração. Para agilizar os testes, configure os waits como D0 ou em minutos.';
 
-  global.JKConteudo = { CONFIG, CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS, CENTROS_CUSTO };
+  global.JKConteudo = { RULES_VERSION, RULES_REVIEWED_AT, SMS_TAMANHO_VARIAVEL, AVISO_SHORTCODE, CONFIG, CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS, CENTROS_CUSTO };
 })(typeof window !== 'undefined' ? window : globalThis);

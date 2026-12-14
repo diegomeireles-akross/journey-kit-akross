@@ -63,7 +63,7 @@
       o.events.unshift({ type: 'Taxonomia corrigida', detail: o.taxonomy + ' → ' + nova + (cost !== o.cost ? ' · centro de custo ' + o.cost + ' → ' + cost : ''), at: new Date().toISOString() });
       o.taxonomy = nova; o.cost = cost;
       if (tx.linhas > 1) o.taxonomyCount = tx.linhas;
-      const CANAL = { SMS: 'SMS', RCS: 'RCS', PSH: 'Push', EML: 'E-mail', WPP: 'WhatsApp', WIB: 'WibPush' };
+      const CANAL = window.JKCanais.CANAL_DO_SUFIXO;
       tx.sufixos.forEach(sf => { if (CANAL[sf] && !o.channels.includes(CANAL[sf])) o.channels.push(CANAL[sf]); });
     }
   }
@@ -209,7 +209,7 @@
     if (!tem(o.measurement)) aten.push('Critérios de sucesso não informados.');
     if (!tem(o.communicationChoice)) aten.push('Tipo de comunicação com o cliente não informado.');
     if (o.architecture && !/salesforce|sfmc|smc/i.test(o.architecture)) aten.push('Arquitetura Martech não é SFMC: confirme a plataforma.');
-    if (o.strategyEmail && !/@(claro\.com\.br|akross\.com\.br)$/i.test(o.strategyEmail)) aten.push('E-mail da estratégia pode não ser corporativo.');
+    if (o.strategyEmail && !window.JKCanais.ehCorporativo(o.strategyEmail)) aten.push('E-mail da estratégia pode não ser corporativo.');
     const hoje = new Date(new Date().toDateString());
     const fim = parseData(o.end); if (fim && fim < hoje) aten.push('Data de fim já passou.');
     if (o.taxonomy) {
@@ -717,6 +717,7 @@
       dep.innerHTML =
         '<section class="sec"><div class="sec-head"><div><h2>Volume e quarentena</h2></div></div><div class="grid">' +
         '<div class="f"><label for="qTop">Limite TOP por execução</label><input id="qTop" inputmode="numeric" value="' + esc(topEfetivo(o)) + '" placeholder="vazio = base inteira"><span class="hint">' + esc(sug.motivo) + '</span></div>' +
+        '<div class="f"><label class="chk-inline"><input type="checkbox" id="qAleatorio"' + (o.query.aleatorio ? ' checked' : '') + (tem(topEfetivo(o)) ? '' : ' disabled') + '> Amostra aleatória (ORDER BY NEWID())</label><span class="hint">Desligada por padrão. Sem ela, o TOP pega as primeiras linhas que o SQL devolver, sem ordem garantida. Só vale com TOP.</span></div>' +
         '<div class="f"><label for="qQuar">Quarentena em dias</label><input id="qQuar" type="number" min="0" max="90" value="' + esc(quarentenaEfetiva(o)) + '"><span class="hint">Padrão do processo: 7 dias sem reimpacto.</span></div></div></section>' +
         '<section class="sec"><div class="sec-head"><div><h2>Campos da DE de disparo</h2><p>Os padrões do manual para os canais desta OS já vêm marcados. O que estiver marcado entra na query.</p></div><span class="pill">' + nMarc + ' campos</span></div>' +
         '<div class="campos">' + secoes.map(s => '<div class="campos-sec"><h4>' + esc(s) + '</h4><div class="campo-opts">' + campos.filter(c => c.secao === s).map(c => {
@@ -741,6 +742,7 @@
       ligarItensDinamico(o, lst, () => itensQ, () => { desenhar(); atualizarCabecalho(o); });
 
       $('#qTop', dep).addEventListener('change', e => { o.query.top = e.target.value.replace(/\D/g, ''); o.query.topManual = true; salvar(); desenhar(); atualizarCabecalho(o); });
+      $('#qAleatorio', dep)?.addEventListener('change', e => { o.query.aleatorio = e.target.checked; log(o, 'Amostra aleatória', e.target.checked ? 'ligada' : 'desligada'); salvar(); desenhar(); atualizarCabecalho(o); });
       $('#qQuar', dep).addEventListener('change', e => { o.query.quarentena = Math.max(0, Number(e.target.value) || 0); salvar(); desenhar(); atualizarCabecalho(o); });
       $$('[data-campo-q]', dep).forEach(cb => cb.addEventListener('change', () => {
         o.query.campos = o.query.campos || {}; o.query.campos[cb.dataset.campoQ] = cb.checked; salvar(); desenhar(); atualizarCabecalho(o);
@@ -785,7 +787,9 @@
         '<div class="copy-layout"><div class="grid" style="grid-template-columns:1fr">' + regra.partes.map(([k, rot, op]) =>
           '<div class="f"><div class="lab"><label for="c_' + k + '">' + esc(rot) + '</label><span class="contador" id="cnt_' + k + '"></span></div>' +
           ((op.linhas || 1) > 1 ? '<textarea id="c_' + k + '" data-c="' + k + '" rows="' + op.linhas + '"' + (op.mono ? ' class="mono"' : '') + '>' + esc(v[k] || '') + '</textarea>' : '<input id="c_' + k + '" data-c="' + k + '" value="' + esc(v[k] || '') + '"' + (op.mono ? ' class="mono"' : '') + '>') + '</div>').join('') +
-        '</div><aside class="regras">' + htmlOrigemCopy(o, canal) + '<h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p><div class="notes" id="cRes"></div></aside></div></section>' +
+        '</div><aside class="regras">' + htmlOrigemCopy(o, canal) + '<h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p>' +
+        (canal === 'SMS' ? '<div class="note aviso">' + esc(C.AVISO_SHORTCODE) + '</div><div class="f f-mini"><label for="cTamVar">Tamanho estimado por variável</label><input id="cTamVar" type="number" min="0" max="200" value="' + esc(R.tamanhoVariavel(o)) + '"><span class="hint">Usado para estimar o tamanho real e o número de mensagens (padrão ' + C.SMS_TAMANHO_VARIAVEL + ').</span></div>' : '') +
+        '<div class="notes" id="cRes"></div></aside></div></section>' +
         (guia.length ? '<section class="sec"><div class="sec-head"><div><h2>Como configurar ' + (tipo === 'custom' ? 'a Custom de ' : 'o ') + esc(canal) + (tipo === 'custom' ? '' : ' nativo') + '</h2><p>Da Colinha MKT Cloud, do manual e dos vídeos de treinamento.</p></div></div><ol class="guia">' + guia.map(g => '<li>' + esc(g) + '</li>').join('') + '</ol></section>' : '') +
         (trechos.length ? '<section class="sec"><div class="sec-head"><div><h2>Trechos para colar no HTML</h2><p>Copie e cole no código do e-mail: a etapa fica marcada.</p></div></div><div class="copy-list" id="trechos"></div></section>' : '') +
         (chave === 'E-mail/nativo' ? '<section class="sec"><div class="sec-head"><div><h2>Einstein</h2></div></div><dl class="einstein">' + C.EINSTEIN.map(([t, d]) => '<dt>' + esc(t) + '</dt><dd>' + esc(d) + '</dd>').join('') + '</dl></section>' : '');
@@ -793,7 +797,12 @@
         regra.partes.forEach(([k, , op]) => {
           const n = (v[k] || '').length, c = $('#cnt_' + k, el);
           const w = op.palavras ? ((v[k] || '').trim() ? v[k].trim().split(/\s+/).length : 0) : null;
-          c.textContent = n + (op.max ? ' / ' + op.max : '') + ' caracteres' + (w != null ? ' · ' + w + ' palavras' : '');
+          let extra = '';
+          if (canal === 'SMS' && k === 'texto' && n) {
+            const sm = R.smsSegmentos(v[k], R.tamanhoVariavel(o));
+            extra = (sm.variaveis ? ' · com variáveis (estimado): ' + sm.estimado : '') + ' · ' + sm.codificacao + ' · ' + sm.mensagens + (sm.mensagens === 1 ? ' mensagem' : ' mensagens');
+          }
+          c.textContent = n + (op.max ? ' / ' + op.max : '') + ' caracteres' + (w != null ? ' · ' + w + ' palavras' : '') + extra;
           c.className = 'contador' + (op.max && n > op.max ? ' erro' : (op.alerta && n > op.alerta ? ' alerta' : ''));
         });
         const r = problemasCopy(o, canal);
@@ -817,6 +826,7 @@
         o.copyOrigem = o.copyOrigem || {}; o.copyOrigem[canal] = { fonte: 'descricao', escolhida: true, cortado: (o.cortados || []).includes('description') };
         log(o, 'Copy escolhida da descrição', canal); salvar(); desenhar(); renderHead(o);
       }));
+      $('#cTamVar', el)?.addEventListener('input', e => { o.tamVariavel = e.target.value === '' ? '' : Math.max(0, Number(e.target.value) || 0); salvar({ digitando: true }); atualizar(); });
       $$('input[name="tipo"]', el).forEach(r => r.addEventListener('change', () => { o.tipos[canal] = r.value; log(o, 'Tipo de atividade', canal + ': ' + r.value); salvar(); desenhar(); renderHead(o); }));
       $$('[data-ccanal]', el).forEach(b => b.addEventListener('click', () => { canal = canalCopyAtivo[o.id] = b.dataset.ccanal; desenhar(); }));
     };
@@ -1331,5 +1341,6 @@
   salvarAgora(); // grava o que a migração normalizou
   renderLinks(false);
   renderBackupInfo();
+  $('#versaoRegras').textContent = 'Regras ' + C.RULES_VERSION + ' · revisadas em ' + C.RULES_REVIEWED_AT.split('-').reverse().join('/');
   render();
 })();

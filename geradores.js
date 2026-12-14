@@ -12,9 +12,8 @@
 
   // Sufixos das Data Extensions no padrão da squad (Colinha MKT Cloud): sempre em maiúsculas.
   const DISPARO = '_DISPARO', HISTORICO = '_HISTORICO';
-  const SUFIXO = { 'E-mail': 'EML', SMS: 'SMS', RCS: 'RCS', Push: 'PSH', WhatsApp: 'WPP', WibPush: 'WIB' };
-  const CANAL_DO_SUFIXO = Object.fromEntries(Object.entries(SUFIXO).map(([c, s]) => [s, c]));
-  const ORDEM_CANAIS = ['E-mail', 'SMS', 'RCS', 'Push', 'WhatsApp', 'WibPush'];
+  // Canais, ordem e sufixos vêm de canais.js (fonte única).
+  const { SUFIXO, CANAL_DO_SUFIXO, LISTA: ORDEM_CANAIS } = global.JKCanais;
   const COM_CALLBACK = ['RCS', 'WhatsApp']; // canais custom em que o fluxo costuma ouvir o callback
 
   // Taxonomia base = até o centro de custo; remove sufixo de canal, versão ou teste que vier colado.
@@ -228,6 +227,8 @@
     else if (filtros.length > 1) sql += '\n    AND (\n        ' + filtros.join('\n        OR ') + '\n    )';
     if (dias > 0 && b) sql += '\n    AND NOT EXISTS (\n        SELECT DE2.SubscriberKey\n        FROM [' + b + HISTORICO + '] DE2\n        WHERE DE2.SubscriberKey = DE1.SubscriberKey\n            AND CONVERT(DATE, DE2.Data_Entrada, 23) > DATEADD(DAY, -' + dias + ', GETDATE())\n    )';
 
+    // Opcional e desligado por padrão: sem ORDER BY, o TOP pega as primeiras linhas que o SQL devolver (sem ordem garantida).
+    if (op.aleatorio && top) { sql += '\nORDER BY NEWID()'; avisos.push('Amostra aleatória: ORDER BY NEWID() sorteia a cada execução e é mais lento em bases grandes. Confirme com o time se essa é a intenção do corte.'); }
     if (filtros.length > 1) avisos.push('Jornada multicanal: o filtro de contato usa OU entre os canais. O opt-in de cada canal é validado nos Decision Splits da jornada.');
     if (dias === 0) avisos.push('Sem quarentena: o cliente pode ser reimpactado a cada execução.');
 

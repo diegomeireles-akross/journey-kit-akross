@@ -462,3 +462,6 @@ table.lista { width: 100%; border-collapse: collapse; background: var(--surface)
   #impressao pre { white-space: pre-wrap; font: 9.5pt/1.35 var(--mono); border: 1px solid #bbb; padding: 6pt; break-inside: avoid; }
   #impressao code { font-family: var(--mono); font-size: .92em; }
 }
+.versao-regras { font-size: 12px; color: var(--ink-3); }
+.f-mini { margin-top: 10px; }
+.f-mini input { max-width: 120px; }
