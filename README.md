@@ -1,43 +1,116 @@
 # Jornadas Akross
 
 Ficha de construção de jornadas no Salesforce Marketing Cloud (Claro / Martech) a partir da OS do Hike.
-Cada OS percorre cinco passos: **Briefing → Nomes → Segmento e queries → Copy → Checklist**, mais o histórico.
+Cada OS percorre seis passos: **Briefing → Nomes → Segmento e queries → Canais → Checklist → Ativação**, mais o Histórico.
 
 ## Como usar
 
-Abra o `index.html` no Chrome ou no Edge, ou acesse a página publicada. Não há servidor nem instalação.
+Abra o `index.html` no Chrome ou no Edge, direto do disco ou pela página publicada. Não há servidor, instalação nem build.
+O app não faz nenhuma requisição para fora, nem para ler PDF por OCR (veja "Sem requisições externas").
 
 1. **Importe o PDF da OS**: arraste o arquivo para a página ou use "Importar PDF do Hike". No Hike, prefira
    Imprimir › Salvar como PDF do Chrome, que mantém o texto e evita o OCR.
-2. **Briefing**: o diagnóstico lista o que falta ou diverge, por gravidade (bloqueante, atenção, info). Revise os
-   campos (o selo `p.N` mostra a página e o trecho de origem) e marque o briefing como revisado.
+2. **Briefing**: o diagnóstico lista o que falta ou diverge, por gravidade (bloqueante, atenção, info), e cada item tem
+   "Ir ao campo" ou "Abrir <passo>". O selo `p.N` mostra a página e o trecho de origem; em OCR, campos com confiança abaixo
+   de 70% ganham a marca "conferir". No fim ficam os **campos do PDF não reconhecidos**, para não perder informação.
 3. **Nomes**: os nomes de cada peça vêm na ordem de construção. Ao copiar, pelo botão ou com Ctrl+C, a etapa ganha o ✓.
 4. **Segmento e queries**: informe o nome da segmentação de origem (vem preenchido quando o DBM o citou no comentário),
-   escolha os campos da DE de disparo e copie as queries de disparo e de histórico.
-5. **Canais**: escolha o tipo de atividade (nativa ou Custom), valide a copy (limites, acentos, sintaxe e existência das variáveis),
-   siga o passo a passo de configuração e copie os trechos obrigatórios do e-mail (tracking e footer).
+   escolha os campos da DE de disparo e copie as queries de disparo e de histórico. "Amostra aleatória (ORDER BY NEWID())"
+   é opcional e fica desligada.
+5. **Canais**: escolha o tipo de atividade (nativa ou Custom), valide a copy (limites, acentos, sintaxe e existência das variáveis;
+   no SMS, codificação GSM-7 × UCS-2 e número de mensagens com variáveis estimadas), siga o passo a passo de configuração e copie
+   os trechos obrigatórios do e-mail (tracking e footer).
 6. **Checklist**: acompanhe a construção, o teste e a ativação, com notas por item.
-7. **Ativação**: confira a pré-checagem (o que o DBM e o SMIT validam), anexe os prints dos testes, ajuste o checklist final
-   e baixe o **Checklist de Ativação em PPT**, no mesmo modelo do Drive. Os e-mails ao solicitante e ao SMIT e o agendamento
-   da automação saem prontos para copiar. O gerador de PPT (PptxGenJS) só é carregado quando você clica para gerar.
+7. **Ativação**: confira a pré-checagem, anexe os prints dos testes e baixe o **Checklist de Ativação em PPT**. Os e-mails ao
+   solicitante e ao SMIT e o agendamento da automação saem prontos para copiar.
+
+**Exportar resumo** (no topo da OS) gera o documento de evidência para o SMIT: Markdown para copiar ou versão para imprimir/salvar
+em PDF, com nomes copiados, queries, copy validada, checklist com datas e notas, e histórico. **Reimportar PDF** mostra o que mudou
+campo a campo e preserva o que você editou à mão.
 
 A tela inicial é a **sua fila**: cada OS aparece com o próximo passo concreto, separada entre "agir agora" e "aguardando outra
-área". Cada OS mostra também o que fazer na etapa atual do Hike, avisa quando um passo depende de outra etapa e gera o texto de
-retorno ao solicitante a partir do diagnóstico. Uma OS anterior pode servir de modelo, e o passo de queries confere os campos
-marcados com a lista real de campos do segmento colada do Marketing Cloud.
+área", com ordenação por coluna, aviso de vigência vencida ou terminando e o filtro "Só em andamento". Excluir uma OS mostra
+"Desfazer" por 8 segundos.
 
-Os dados ficam no armazenamento local do navegador. Use **Backup** para baixar um JSON e **Restaurar** para recuperá-lo.
+## Dados, backup e várias abas
+
+Os dados ficam no armazenamento local do navegador (`akross_jornadas_v1`, com `schemaVersion`; a migração é automática e
+idempotente). A digitação grava em ~400 ms e a gravação é forçada ao sair da página. Se o navegador recusar a gravação, um aviso
+fixo oferece "Baixar backup agora".
+
+- **Backup**: baixa o JSON. Avisa que o arquivo tem nomes e e-mails (LGPD), oferece a versão **sem dados pessoais** e a
+  **cifragem com senha** (AES-GCM + PBKDF2, no navegador). A barra lateral mostra há quantos dias foi o último backup completo
+  e destaca depois de 7 dias.
+- **Restaurar**: baixa antes uma cópia do estado atual e oferece **Mesclar** (por OS; fica a atualizada mais recentemente) ou
+  **Substituir**. Backups antigos, de antes do `schemaVersion`, restauram normalmente.
+- **Limpar**: apaga OS encerradas sem atualização há mais de N dias, mostrando a lista e baixando um backup antes.
+- **Várias abas**: quando outra aba grava, aparece um aviso para recarregar. As gravações mesclam por OS e não sobrescrevem uma
+  OS alterada na outra aba sem você escolher.
 
 ## Arquivos
 
 | Arquivo | O que faz |
 |---|---|
-| `index.html` | Estrutura da página |
-| `app.css` | Visual (tema claro e escuro) |
-| `app.js` | Interface, rotas e estado |
-| `conteudo.js` | **Conteúdo editável**: etapas do Hike, campos do briefing, checklist e regras de copy |
-| `geradores.js` | Taxonomias, catálogo de campos da query e geração das queries |
+| `index.html` | Estrutura da página e Content-Security-Policy |
+| `app.css` | Visual (tema claro e escuro, contraste AA) |
+| `tema.js` | Aplica o tema salvo ou o do sistema antes de desenhar a página |
+| `canais.js` | **Fonte única** de canais, ordem, sufixos e domínios corporativos |
+| `html.js` | Modelo de HTML com escape automático (`html\`…\``) |
+| `bibliotecas.js` | Carrega pdf.js, Tesseract.js e PptxGenJS de `./vendor`, sob demanda |
 | `hike-extrator.js` | Leitura do PDF da OS (camada de texto ou OCR por célula, tudo local) |
+| `geradores.js` | Taxonomias, catálogo de campos da query e geração das queries |
+| `conteudo.local.js` | Opcional, fora do repositório: sobrescreve o bloco `CONFIG` |
+| `conteudo.js` | **Conteúdo editável**: `CONFIG` com valores internos, etapas do Hike, campos do briefing, checklist, regras de copy e `RULES_VERSION` |
+| `regras.js` | Regras puras: checklist, validação de copy (inclui SMS), campos e queries da OS |
+| `dados.js` | Migração, gravação entre abas, mescla, anonimização, cifragem do backup e diff da reimportação |
+| `resumo.js` | Resumo da OS em Markdown e HTML para impressão |
+| `app.js` | Interface, rotas e estado |
+| `vendor/` | Bibliotecas e fontes de terceiros (versões, hashes e licenças em `MANIFESTO.json` e `LICENCAS.md`) |
+| `tools/atualizar-vendor.js` | Regera `./vendor` a partir de versões fixadas |
+| `tests/` | Testes em Node (`node:test`), com fixtures sintéticas |
+
+## Testes
+
+```
+npm test
+```
+
+Não há dependências: os testes usam só `node:test` e `node:assert` (Node 18 ou mais novo). Eles carregam os mesmos scripts do
+navegador no Node e cobrem taxonomias, queries, campos, regras de copy, `mapear()` do extrator com fixtures sintéticas, migração,
+gravação entre abas, backup, resumo, contraste dos tokens de cor e o escape do HTML. O GitHub Actions roda `npm test` a cada push.
+
+## Sem requisições externas
+
+Tudo vem de `./vendor`: pdf.js, Tesseract.js com o núcleo WebAssembly e o modelo de português, PptxGenJS e as fontes IBM Plex.
+Aberto por `file://`, o navegador bloqueia `fetch`, `Worker` e fontes de arquivos locais; por isso o worker e o núcleo do OCR, o
+modelo `por` e as fontes estão embutidos em arquivos `.js` e `.css`, que o navegador aceita. A CSP do `index.html` só permite
+scripts do próprio app (`'self'`), workers `blob:` e WebAssembly.
+
+Para conferir:
+
+1. Abra o DevTools (F12) na aba **Network**, marque **Disable cache** e recarregue.
+2. Importe um PDF com camada de texto e outro escaneado (OCR), gere o PPT e baixe um backup.
+3. Filtre por `-file: -blob: -data:` (ou ordene pela coluna Domain): não deve aparecer nenhuma linha `http`/`https`.
+4. Na aba **Console**, não deve haver erros de "Content Security Policy".
+
+O único erro esperado no console é `conteudo.local.js` não encontrado, quando o arquivo opcional não existe.
+
+## Atualizar as bibliotecas em `./vendor`
+
+Versões atuais: pdfjs-dist 3.11.174, tesseract.js 5.1.1, tesseract.js-core 5.1.1, @tesseract.js-data/por 1.0.0 (4.0.0_best_int),
+pptxgenjs 3.12.0, @fontsource/ibm-plex-sans 5.3.1 e @fontsource/ibm-plex-mono 5.3.2. Os hashes SHA-384 de cada arquivo gerado
+ficam em `vendor/MANIFESTO.json`.
+
+```
+mkdir /tmp/libs && cd /tmp/libs
+npm install pdfjs-dist@3.11.174 tesseract.js@5.1.1 tesseract.js-core@5.1.1 @tesseract.js-data/por@1.0.0 \
+  pptxgenjs@3.12.0 @fontsource/ibm-plex-sans@5.3.1 @fontsource/ibm-plex-mono@5.3.2
+cd -
+node tools/atualizar-vendor.js /tmp/libs/node_modules
+```
+
+Para mudar uma versão, ajuste o `npm install` e o objeto `VERSOES` em `tools/atualizar-vendor.js`, rode de novo, confira a
+importação por texto e por OCR e registre a mudança no `CHANGELOG.md`.
 
 ## Campos da DE de disparo
 
@@ -54,16 +127,22 @@ Os selos "entregue" e "não listado" cruzam cada campo com as colunas que o DBM 
 
 ## Leitura do PDF
 
-O extrator detecta a grade da tabela do Briefing Unificado, recorta cada célula e lê o texto pela camada de texto do PDF ou,
-sem ela, por OCR em português (Tesseract.js) restrito à célula, o que leva cerca de 35 s por OS. Ele recompõe a taxonomia,
-corrige e-mails lidos com erro e extrai do comentário do DBM o segmento de entrada, a pasta, o volume e as colunas.
+O extrator lê página a página: detecta a grade da tabela do Briefing Unificado, recorta cada célula e lê o texto pela camada de
+texto do PDF ou, sem ela, por OCR em português restrito à célula, com até 3 leitores em paralelo (cerca de 30 s por OS de
+3 páginas). Ele recompõe a taxonomia, corrige e-mails lidos com erro, extrai do comentário do DBM o segmento de entrada, a pasta,
+o volume e as colunas, e lista os campos que não reconheceu. Os limiares da grade ficam em `CFG`, no topo de `hike-extrator.js`.
 
-## Credenciais
+## Credenciais e informações internas
 
 O app **não** guarda nem exibe credenciais do APIGee (Key, Secret, App). Elas devem ficar no cofre de senhas da equipe.
-Não as coloque em `conteudo.js`, em issues ou em PRs: este repositório é público.
+Não as coloque em `conteudo.js`, em `conteudo.local.js`, em issues ou em PRs: este repositório é público.
+
+Valores operacionais internos (shortcodes, sender profile, keyword, seed list e pasta, mensagem de teste no Teams, remetente,
+URLs internas e centros de custo) estão isolados no bloco `CONFIG` de `conteudo.js`. O time deve avaliar se podem ficar num
+repositório público; para tirá-los daqui, mova-os para `conteudo.local.js` (já no `.gitignore`).
 
 ## Dados e LGPD
 
 As OS trazem nomes e e-mails de colaboradores. O app processa tudo localmente, não guarda imagens das páginas e não envia
 dados a terceiros. Não versione PDFs de OS nem backups JSON neste repositório (o `.gitignore` já bloqueia os dois).
+O resumo da OS não inclui nomes de pessoas; o backup sem dados pessoais troca nomes e e-mails por marcadores.
