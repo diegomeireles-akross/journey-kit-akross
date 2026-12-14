@@ -13,15 +13,27 @@
   function camposDaOS(o) {
     return G.campos({ canais: o.channels, tipoPessoa: o.personType, escolhas: o.query.campos || {}, personalizados: o.query.personalizados || [], colunasEntregues: o.segment.columns, camposReais: o.segment.camposReais || [] });
   }
+  // Ids estáveis: "seção_item" nas seções fixas e "canal_<Canal>_<n>" na seção "Por canal"
+  // (antes eram posicionais e trocavam de item quando um canal era marcado ou desmarcado).
+  const idCanal = (c, k) => 'canal_' + c + '_' + k;
   function itensChecklist(o) {
     return C.CHECKLIST.map(([titulo, itens], si) => {
       const lista = itens.map((t, ii) => ({ id: si + '_' + ii, texto: t }));
-      if (titulo === 'Por canal') {
-        let ii = 0;
-        (o.channels || []).forEach(c => (C.CHECKLIST_CANAL[c] || []).forEach(t => lista.push({ id: si + '_' + (ii++), texto: t, canal: c })));
-      }
+      if (titulo === 'Por canal') (o.channels || []).forEach(c => (C.CHECKLIST_CANAL[c] || []).forEach((t, k) => lista.push({ id: idCanal(c, k), texto: t, canal: c })));
       return { titulo, itens: lista };
     }).filter(s => s.itens.length);
+  }
+  // Reproduz o algoritmo antigo (ids posicionais) para os canais da OS: { idAntigo: idNovo }.
+  function mapaIdsAntigosDoChecklist(channels) {
+    const si = C.CHECKLIST.findIndex(([t]) => t === 'Por canal');
+    if (si < 0) return {};
+    // No algoritmo antigo os itens de canal recomeçavam do 0 e colidiriam com itens fixos da seção;
+    // como a seção não tem itens fixos, a correspondência é exata. Se um dia tiver, não há como separar.
+    if (C.CHECKLIST[si][1].length) return {};
+    const mapa = {};
+    let ii = 0;
+    (channels || []).forEach(c => (C.CHECKLIST_CANAL[c] || []).forEach((t, k) => { mapa[si + '_' + (ii++)] = idCanal(c, k); }));
+    return mapa;
   }
   function problemasCopy(o, canal) {
     const regra = C.COPY[canal]; if (!regra) return [];
@@ -49,5 +61,5 @@
   }
   const copyVazia = (o, c) => !Object.values(o.copies[c] || {}).some(tem);
 
-  global.JKRegras = { tipoDe, camposDaOS, itensChecklist, problemasCopy, problemasVariaveis, copyVazia };
+  global.JKRegras = { idCanal, mapaIdsAntigosDoChecklist, tipoDe, camposDaOS, itensChecklist, problemasCopy, problemasVariaveis, copyVazia };
 })(typeof window !== 'undefined' ? window : globalThis);

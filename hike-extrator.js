@@ -20,9 +20,11 @@
 (function (global) {
   'use strict';
 
+  // Bibliotecas: bibliotecas.js define JK_LIBS (carregar sob demanda a partir de ./vendor).
   const CFG = Object.assign({
-    pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
-    tesseract: {}, // opções extras para Tesseract.createWorker (workerPath, corePath, langPath)
+    carregar: null, // async (grupo: 'pdf' | 'ocr') => void
+    pdfWorker: 'vendor/pdf.worker.min.js',
+    tesseract: {}, // opções para Tesseract.createWorker, ou função async que as devolve
     escala: 200 / 72, // 200 dpi: bom equilíbrio entre precisão do OCR e tempo
   }, global.JK_LIBS || {});
 
@@ -156,7 +158,8 @@
 
   async function extrair(file, aoProgredir) {
     const avisar = aoProgredir || function () {};
-    if (!global.pdfjsLib) throw new Error('PDF.js não carregou. Verifique a conexão e tente novamente.');
+    if (CFG.carregar) await CFG.carregar('pdf');
+    if (!global.pdfjsLib) throw new Error('PDF.js não carregou (confira a pasta vendor).');
     global.pdfjsLib.GlobalWorkerOptions.workerSrc = CFG.pdfWorker;
     const pdf = await global.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
 
@@ -180,9 +183,10 @@
     const modo = comTexto > 20 ? 'texto' : 'ocr';
     let worker = null;
     if (modo === 'ocr') {
-      if (!global.Tesseract) throw new Error('Tesseract.js não carregou.');
-      avisar('PDF sem camada de texto: preparando OCR em português (o primeiro uso baixa o modelo do idioma)…');
-      worker = await global.Tesseract.createWorker('por', 1, CFG.tesseract);
+      avisar('PDF sem camada de texto: preparando o OCR em português…');
+      const opcoes = typeof CFG.tesseract === 'function' ? await CFG.tesseract() : CFG.tesseract;
+      if (!global.Tesseract) throw new Error('Tesseract.js não carregou (confira a pasta vendor).');
+      worker = await global.Tesseract.createWorker('por', 1, opcoes);
       await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
     }
 

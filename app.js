@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const C = window.JKConteudo, G = window.JKGeradores;
+  const C = window.JKConteudo, G = window.JKGeradores, D = window.JKDados;
   const STORE = 'akross_jornadas_v1';
   const PASSOS = [
     ['briefing', 'Briefing'], ['nomes', 'Nomes'], ['queries', 'Segmento e queries'],
@@ -24,38 +24,30 @@
   const dataHora = (iso) => { try { const d = new Date(iso); return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
 
   // ------------------------------------------------------------------ dados
+  // Estado de gravação entre abas: "base" é o updated de cada OS na última leitura/gravação desta aba.
+  const sync = { base: {}, sujas: new Set(), excluidas: new Set(), forcar: new Set(), conflitos: [], externo: false, falhou: false };
   let data = carregar();
   let rota = lerRota();
   let importando = null; // { msg, pct }
   const canalCopyAtivo = {}; // por OS
+  const notasAbertas = new Set(); // ids do checklist com a nota aberta (só na tela, não é gravado)
 
+  function lerGravado() {
+    try { const d = JSON.parse(localStorage.getItem(STORE)); return d && Array.isArray(d.os) ? d : null; } catch (e) { return null; }
+  }
   function carregar() {
-    let d;
-    try { d = JSON.parse(localStorage.getItem(STORE)); } catch (e) { d = null; }
-    if (!d || !Array.isArray(d.os)) d = { os: [] };
+    const d = lerGravado() || { os: [] };
     // Remove a OS fictícia criada pelas primeiras versões, se nunca foi usada.
     d.os = d.os.filter(o => !(o.title === 'Jornada fictícia de retenção' && (o.events || []).length <= 1));
+    d.os.forEach(o => { sync.base[o.id] = o.updated || ''; });
     d.os.forEach(migrar);
     return d;
   }
   function migrar(o) {
-    o.channels = o.channels || (o.channel ? [o.channel] : []);
-    o.messages = o.messages || {};
-    o.checks = o.checks || {};
-    o.events = o.events || [];
-    o.segment = o.segment || {};
-    o.query = o.query || {};
-    o.copiados = o.copiados || {};
-    o.tipos = o.tipos || {};
-    const copies = {};
-    Object.entries(o.copies || {}).forEach(([c, v]) => { copies[c] = typeof v === 'string' ? { texto: v } : (v || {}); });
-    if (o.copy && o.channel && !copies[o.channel]) copies[o.channel] = { texto: o.copy };
-    o.copies = copies;
+    D.migrarOS(o);
     corrigirSalva(o);
     return o;
   }
-  // OS importadas por versões anteriores podem ter taxonomia emendada (uma por canal) ou com erros de OCR
-  // (A1O, 10MZBR1IS13). Corrige com a mesma regra da importação, uma única vez por valor.
   function corrigirSalva(o) {
     const H = window.HikeExtrator;
     if (!H || !H.corrigirTaxonomias || !tem(o.taxonomy)) return;
@@ -75,10 +67,54 @@
       tx.sufixos.forEach(sf => { if (CANAL[sf] && !o.channels.includes(CANAL[sf])) o.channels.push(CANAL[sf]); });
     }
   }
-  function salvar() {
-    try { localStorage.setItem(STORE, JSON.stringify(data)); }
-    catch (e) { toast('Não foi possível salvar: o armazenamento do navegador está cheio. Baixe um backup e apague OS antigas.'); }
+  // salvar(): marca a OS aberta como editada e grava. Com { digitando: true } (eventos "input"),
+  // espera ~400 ms sem novas teclas. salvarAgora() grava já e roda ao sair da página ou trocar de aba.
+  let timerSalvar = null;
+  function salvar(opcoes) {
+    const o = osAtual();
+    if (o) marcarEditada(o);
+    clearTimeout(timerSalvar);
+    if (opcoes && opcoes.digitando) timerSalvar = setTimeout(salvarAgora, 400);
+    else salvarAgora();
   }
+  function marcarEditada(o) { sync.sujas.add(o.id); o.updated = agora(); invalidar(o); }
+  function salvarAgora() {
+    clearTimeout(timerSalvar); timerSalvar = null;
+    const gravado = lerGravado();
+    const plano = D.planejarGravacao(data.os, gravado ? gravado.os : [], { sujas: [...sync.sujas], base: sync.base, excluidas: [...sync.excluidas], forcar: [...sync.forcar] });
+    try {
+      localStorage.setItem(STORE, JSON.stringify(D.paraPersistir({ os: plano.os })));
+    } catch (e) {
+      if (!sync.falhou) { sync.falhou = true; renderAvisos(); }
+      return false;
+    }
+    plano.os.forEach(o => { sync.base[o.id] = o.updated || ''; });
+    sync.sujas.forEach(id => { if (!plano.conflitos.includes(id)) sync.sujas.delete(id); });
+    sync.forcar.clear();
+    const mudouAviso = sync.falhou || String(sync.conflitos) !== String(plano.conflitos);
+    sync.falhou = false; sync.conflitos = plano.conflitos;
+    if (mudouAviso) renderAvisos();
+    return true;
+  }
+  window.addEventListener('beforeunload', () => { if (timerSalvar) salvarAgora(); });
+  window.addEventListener('pagehide', () => { if (timerSalvar) salvarAgora(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && timerSalvar) salvarAgora(); });
+  // Outra aba gravou: avisa e oferece recarregar. As gravações desta aba passam a mesclar por OS.
+  window.addEventListener('storage', e => { if (e.key === STORE && !sync.externo) { sync.externo = true; renderAvisos(); } });
+
+  // Avisos persistentes no topo da área principal.
+  function renderAvisos() {
+    const box = $('#avisos'); if (!box) return;
+    const itens = [];
+    if (sync.falhou) itens.push('<div class="aviso erro" role="alert"><p><b>As últimas mudanças não foram gravadas.</b> O navegador recusou a gravação, provavelmente por falta de espaço. Baixe um backup agora e apague OS antigas.</p><button class="btn btn-primary btn-sm" data-acao="backup-agora">Baixar backup agora</button></div>');
+    if (sync.conflitos.length) {
+      const nomes = sync.conflitos.map(id => { const o = data.os.find(x => x.id === id); return o ? (o.number || o.title || 'sem número') : id; }).join(', ');
+      itens.push('<div class="aviso erro" role="alert"><p><b>Conflito com outra aba.</b> A OS ' + esc(nomes) + ' foi alterada em outra aba depois que você começou a editar aqui. As suas mudanças nela ainda não foram gravadas.</p><button class="btn btn-quiet btn-sm" data-acao="recarregar">Recarregar e ficar com a versão da outra aba</button><button class="btn btn-primary btn-sm" data-acao="manter-minha">Gravar a minha versão</button></div>');
+    } else if (sync.externo) itens.push('<div class="aviso" role="status"><p><b>Os dados foram alterados em outra aba.</b> Recarregue para ver a versão mais recente. Até lá, o que você gravar aqui é mesclado por OS, sem apagar o que a outra aba gravou.</p><button class="btn btn-primary btn-sm" data-acao="recarregar">Recarregar</button></div>');
+    box.innerHTML = itens.join('');
+    box.hidden = !itens.length;
+  }
+
   function log(o, tipo, detalhe) { o.events.unshift({ type: tipo, detail: detalhe, at: agora() }); o.updated = agora(); }
   function osAtual() { return data.os.find(o => o.id === rota.id); }
 
@@ -110,11 +146,12 @@
   const { tipoDe, camposDaOS, itensChecklist, problemasCopy, copyVazia } = R;
   function nomesDaOS(o) { return G.taxonomias(o.taxonomy, o.channels, o.messages, { numero: o.number, centroCusto: o.cost, tipos: Object.fromEntries((o.channels || []).map(c => [c, tipoDe(o, c)])) }); }
   const guiaEtapa = (o) => C.GUIA_ETAPA[o.stage] || C.GUIA_ETAPA[C.ETAPAS[0]];
+  // TOP e quarentena efetivos: o valor editado pela pessoa ou o sugerido. Não grava nada na OS.
+  const topEfetivo = (o) => o.query.topManual ? (o.query.top || '') : G.sugerirTop(o.segment.total).top;
+  const quarentenaEfetiva = (o) => (o.query.quarentena === undefined || o.query.quarentena === '') ? 7 : o.query.quarentena;
   function queriesDaOS(o) {
-    if (!o.query.topManual) o.query.top = G.sugerirTop(o.segment.total).top;
-    if (o.query.quarentena === undefined || o.query.quarentena === '') o.query.quarentena = 7;
     const colunas = camposDaOS(o).filter(c => c.marcado).map(c => c.expr);
-    const q = G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: o.query.top, quarentena: o.query.quarentena, numero: o.number });
+    const q = G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: topEfetivo(o), quarentena: quarentenaEfetiva(o), numero: o.number });
     const faltam = camposInexistentes(o);
     if (q.disparo && faltam.length) q.avisos.unshift('ERRO: estes campos marcados não existem no segmento e a query vai falhar: ' + faltam.join(', ') + '. Desmarque ou corrija o nome.');
     return q;
@@ -131,7 +168,16 @@
   }
   const marcado = (o, id, valor) => !!valor && o.copiados[id]?.valor === valor;
 
+  // Cache por OS: a sidebar desenha o progresso de todas as OS a cada redesenho.
+  // A OS editada é invalidada em marcarEditada(); as demais não mudam enquanto a pessoa digita.
+  const cacheProgresso = new WeakMap();
+  function invalidar(o) { cacheProgresso.delete(o); }
   function progresso(o) {
+    let p = cacheProgresso.get(o);
+    if (!p) { p = calcularProgresso(o); cacheProgresso.set(o, p); }
+    return p;
+  }
+  function calcularProgresso(o) {
     const nomes = nomesDaOS(o).grupos.filter(g => !g.opcional).flatMap(g => g.itens);
     const qi = itensQuery(o, queriesDaOS(o));
     const chk = itensChecklist(o).flatMap(s => s.itens);
@@ -472,7 +518,7 @@
     pintarModelo(o, el);
     const reDiag = () => { $('#diag').innerHTML = htmlDiag(o); pintarRetorno(); atualizarCabecalho(o); };
     $$('[data-f]', el).forEach(inp => {
-      inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar(); });
+      inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar({ digitando: true }); });
       inp.addEventListener('change', () => { log(o, 'Campo editado', inp.dataset.f); salvar(); reDiag(); });
     });
     $$('[data-canal]', el).forEach(b => b.addEventListener('click', () => {
@@ -549,7 +595,7 @@
     };
     ligarItensDinamico(o, lista, () => itens, () => { desenhar(); atualizarCabecalho(o); });
     desenhar();
-    $('#baseTax', el).addEventListener('input', e => { o.taxonomy = e.target.value.trim(); o.updated = agora(); salvar(); desenhar(); renderHead(o); });
+    $('#baseTax', el).addEventListener('input', e => { o.taxonomy = e.target.value.trim(); o.updated = agora(); salvar({ digitando: true }); desenhar(); renderHead(o); });
     $('#baseTax', el).addEventListener('change', () => { log(o, 'Taxonomia', o.taxonomy); salvar(); renderSidebar(); });
   }
 
@@ -605,7 +651,7 @@
     };
     let tc;
     $('#segCampos', el).addEventListener('input', e => {
-      seg.camposColados = e.target.value; seg.camposReais = G.lerCamposColados(e.target.value); salvar();
+      seg.camposColados = e.target.value; seg.camposReais = G.lerCamposColados(e.target.value); salvar({ digitando: true });
       clearTimeout(tc); tc = setTimeout(() => { conferencia(); desenhar(); atualizarCabecalho(o); }, 250);
     });
     $('#segCampos', el).addEventListener('change', () => { log(o, 'Campos do segmento conferidos', (seg.camposReais || []).length + ' campos'); salvar(); });
@@ -623,8 +669,8 @@
       const nMarc = campos.filter(c => c.marcado).length;
       dep.innerHTML =
         '<section class="sec"><div class="sec-head"><div><h2>Volume e quarentena</h2></div></div><div class="grid">' +
-        '<div class="f"><label for="qTop">Limite TOP por execução</label><input id="qTop" inputmode="numeric" value="' + esc(o.query.top || '') + '" placeholder="vazio = base inteira"><span class="hint">' + esc(sug.motivo) + '</span></div>' +
-        '<div class="f"><label for="qQuar">Quarentena em dias</label><input id="qQuar" type="number" min="0" max="90" value="' + esc(o.query.quarentena) + '"><span class="hint">Padrão do processo: 7 dias sem reimpacto.</span></div></div></section>' +
+        '<div class="f"><label for="qTop">Limite TOP por execução</label><input id="qTop" inputmode="numeric" value="' + esc(topEfetivo(o)) + '" placeholder="vazio = base inteira"><span class="hint">' + esc(sug.motivo) + '</span></div>' +
+        '<div class="f"><label for="qQuar">Quarentena em dias</label><input id="qQuar" type="number" min="0" max="90" value="' + esc(quarentenaEfetiva(o)) + '"><span class="hint">Padrão do processo: 7 dias sem reimpacto.</span></div></div></section>' +
         '<section class="sec"><div class="sec-head"><div><h2>Campos da DE de disparo</h2><p>Os padrões do manual para os canais desta OS já vêm marcados. O que estiver marcado entra na query.</p></div><span class="pill">' + nMarc + ' campos</span></div>' +
         '<div class="campos">' + secoes.map(s => '<div class="campos-sec"><h4>' + esc(s) + '</h4><div class="campo-opts">' + campos.filter(c => c.secao === s).map(c => {
           const trav = c.grupo === 'obrigatorio';
@@ -666,7 +712,7 @@
     let t;
     $('#segEntry', el).addEventListener('input', e => {
       seg.entry = G.limparEntrada(e.target.value) ? e.target.value.trim() : '';
-      delete seg.sourceComment; salvar(); fonte();
+      delete seg.sourceComment; salvar({ digitando: true }); fonte();
       clearTimeout(t); t = setTimeout(() => { desenhar(); atualizarCabecalho(o); }, 250);
     });
     $('#segEntry', el).addEventListener('change', () => { log(o, 'Segmentação de origem', seg.entry || 'removida'); salvar(); });
@@ -715,7 +761,7 @@
         ligarItensDinamico(o, box, () => trechos, pintar);
       }
       $$('[data-c]', el).forEach(i => {
-        i.addEventListener('input', () => { v[i.dataset.c] = i.value; o.updated = agora(); salvar(); atualizar(); });
+        i.addEventListener('input', () => { v[i.dataset.c] = i.value; o.updated = agora(); salvar({ digitando: true }); atualizar(); });
         i.addEventListener('change', () => { log(o, 'Copy editada', canal); salvar(); renderHead(o); });
       });
       $$('[data-usar]', el).forEach(bt => bt.addEventListener('click', () => {
@@ -753,13 +799,13 @@
           s.itens.map(i => { const v = o.checks[i.id] || {}; return '<div class="chk-item' + (v.done ? ' feito' : '') + '"><input type="checkbox" id="k_' + i.id + '" data-k="' + i.id + '"' + (v.done ? ' checked' : '') + '>' +
             '<label for="k_' + i.id + '"><span class="txt">' + (i.canal ? '<span class="canal-pre">' + esc(i.canal) + ':</span> ' : '') + esc(i.texto) + '</span>' + (v.done && v.at ? '<br><span class="quando">feito em ' + dataHora(v.at) + '</span>' : '') + '</label>' +
             '<button class="btn btn-quiet btn-sm nota-btn" data-nota="' + i.id + '">' + (v.note ? 'Nota' : 'Anotar') + '</button>' +
-            (v.note || v._abrir ? '<textarea data-n="' + i.id + '" placeholder="Observação, link de evidência, quem aprovou…">' + esc(v.note || '') + '</textarea>' : '') + '</div>'; }).join('') + '</div></div>'; }).join('') + '</section>';
+            (v.note || notasAbertas.has(i.id) ? '<textarea data-n="' + i.id + '" placeholder="Observação, link de evidência, quem aprovou…">' + esc(v.note || '') + '</textarea>' : '') + '</div>'; }).join('') + '</div></div>'; }).join('') + '</section>';
       $$('[data-k]', el).forEach(cb => cb.addEventListener('change', () => {
         const v = o.checks[cb.dataset.k] = o.checks[cb.dataset.k] || {}; v.done = cb.checked; v.at = cb.checked ? agora() : null;
         log(o, 'Checklist', (cb.checked ? 'Concluído: ' : 'Reaberto: ') + cb.closest('.chk-item').querySelector('.txt').textContent.slice(0, 80)); salvar(); desenhar(); atualizarCabecalho(o);
       }));
-      $$('[data-nota]', el).forEach(b => b.addEventListener('click', () => { const v = o.checks[b.dataset.nota] = o.checks[b.dataset.nota] || {}; v._abrir = true; desenhar(); $('[data-n="' + b.dataset.nota + '"]', el)?.focus(); }));
-      $$('[data-n]', el).forEach(t => t.addEventListener('change', () => { const v = o.checks[t.dataset.n] = o.checks[t.dataset.n] || {}; v.note = t.value; delete v._abrir; salvar(); }));
+      $$('[data-nota]', el).forEach(b => b.addEventListener('click', () => { notasAbertas.add(b.dataset.nota); desenhar(); $('[data-n="' + b.dataset.nota + '"]', el)?.focus(); }));
+      $$('[data-n]', el).forEach(t => t.addEventListener('change', () => { const v = o.checks[t.dataset.n] = o.checks[t.dataset.n] || {}; v.note = t.value; notasAbertas.delete(t.dataset.n); salvar(); }));
     };
     desenhar();
   }
@@ -796,7 +842,7 @@
     const errCopy = cs.filter(c => copyVazia(o, c) || problemasCopy(o, c).some(x => x[0] === 'erro'));
     add(errCopy.length ? 'falta' : 'ok', errCopy.length ? 'Copy sem texto ou com erro: ' + errCopy.join(', ') + '.' : 'Copy de todos os canais dentro das regras.', 'copy');
     const total = Number(String(o.segment.total || '').replace(/\D/g, ''));
-    if (total > 500000) add(tem(o.query.top) ? 'ok' : 'falta', tem(o.query.top) ? 'Base acima de 500 mil com TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução.' : 'Base acima de 500 mil sem limite TOP: combine o corte com o DBM.', 'queries');
+    if (total > 500000) add(tem(topEfetivo(o)) ? 'ok' : 'falta', tem(topEfetivo(o)) ? 'Base acima de 500 mil com TOP ' + Number(topEfetivo(o)).toLocaleString('pt-BR') + ' por execução.' : 'Base acima de 500 mil sem limite TOP: combine o corte com o DBM.', 'queries');
     const fim = parseData(o.end);
     add(fim && fim >= new Date(new Date().toDateString()) ? 'ok' : 'falta', fim ? (fim >= new Date(new Date().toDateString()) ? 'Data de fim (End Date da automação): ' + fim.toLocaleDateString('pt-BR') + '.' : 'A data de fim já passou: confirme a vigência.') : 'Data de fim não informada: é o End Date da automação.', 'briefing');
     const n = Number(at.atividades);
@@ -830,7 +876,7 @@
   function textosAtivacao(o) {
     const b = G.base(o.taxonomy), at = o.ativacao || {};
     const total = Number(String(o.segment.total || '').replace(/\D/g, ''));
-    const volume = tem(o.query.top) ? 'TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução' + (total ? ' (base de ' + total.toLocaleString('pt-BR') + ' registros)' : '') : (total ? 'base inteira (' + total.toLocaleString('pt-BR') + ' registros)' : 'base inteira');
+    const volume = tem(topEfetivo(o)) ? 'TOP ' + Number(topEfetivo(o)).toLocaleString('pt-BR') + ' por execução' + (total ? ' (base de ' + total.toLocaleString('pt-BR') + ' registros)' : '') : (total ? 'base inteira (' + total.toLocaleString('pt-BR') + ' registros)' : 'base inteira');
     const ini = parseData(o.start), fim = parseData(o.end);
     const smit = 'Assunto: Solicitação de ativação ' + b + '\n\nOlá, time do SMIT!\n\nSolicito a ativação da jornada abaixo. O Checklist de Ativação, com os prints dos testes, segue em anexo.\n\n' +
       'OS do Hike: ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + '\nJornada: ' + b + '\nAutomação: AUT_' + b + '\nDE de disparo: ' + b + G.DISPARO + '\n' +
@@ -841,15 +887,11 @@
     const solicitante = 'Assunto: Evidências de teste da OS ' + (o.number || '') + '\n\nOlá' + (nome ? ', ' + nome : '') + '!\n\nA jornada da OS ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + ' foi testada com a seed list. Seguem em anexo os prints de ' + (o.channels || []).join(', ') + '.\n\n' +
       'Pode conferir textos, imagens e links e me confirmar a aprovação por aqui? Com o seu ok, peço a ativação ao SMIT.\n\nObrigado!';
     const agenda = 'Automação: AUT_' + b + '\nSchedule: início às 03:45 · frequência Weekdays · End Date ' + (fim ? fim.toLocaleDateString('pt-BR') : '[data de fim da OS]') + '\nDepois: Save e Activate.';
-    return { smit, solicitante, teste: 'Favor ativar o teste da jornada ' + b + '_test', agenda };
-  }
-
-  function carregarScript(url) {
-    return new Promise((ok, falha) => { if (window.PptxGenJS) return ok(); const s = document.createElement('script'); s.src = url; s.onload = ok; s.onerror = () => falha(new Error('não foi possível carregar o gerador de PPT')); document.head.appendChild(s); });
+    return { smit, solicitante, teste: C.CONFIG.MSG_TESTE_TEAMS.replace('{jornada}', b), agenda };
   }
 
   async function gerarPPT(o) {
-    await carregarScript('https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js');
+    if (!window.PptxGenJS) await window.JK_LIBS.carregar('pptx');
     const b = G.base(o.taxonomy), at = o.ativacao || {}, prints = printsMem[o.id] || {};
     const pptx = new window.PptxGenJS();
     pptx.layout = 'LAYOUT_WIDE';
@@ -896,7 +938,7 @@
       const cs = o.channels || [];
       const prints = printsMem[o.id] = printsMem[o.id] || {};
       itensCopia.length = 0;
-      itensCopia.push({ id: 'pedido_teste', nome: 'Pedido de teste no Teams (canal cross)', valor: tx.teste },
+      itensCopia.push({ id: 'pedido_teste', nome: 'Pedido de teste no Teams (canal ' + C.CONFIG.CANAL_TEAMS_TESTE + ')', valor: tx.teste },
         { id: 'email_solicitante', nome: 'E-mail de evidências ao solicitante', valor: tx.solicitante, dica: 'Anexe o PPT gerado acima ou os prints.' },
         { id: 'email_smit', nome: 'E-mail de pedido de ativação ao SMIT', valor: tx.smit, dica: 'Anexe o Checklist de Ativação gerado nesta página.' },
         { id: 'agenda_automacao', nome: 'Agendamento da automação (depois da confirmação do SMIT)', valor: tx.agenda });
@@ -907,7 +949,7 @@
         '<div class="f" style="max-width:280px;margin-bottom:12px"><label for="atAtiv">Quantidade de atividades na jornada</label><input id="atAtiv" type="number" min="1" max="999" value="' + esc(at.atividades || '') + '" placeholder="veja no canvas"></div>' +
         '<ul class="pre">' + pre.map(x => '<li class="' + x.estado + '"><span class="ico" aria-hidden="true">' + (x.estado === 'ok' ? '✓' : x.estado === 'falta' ? '!' : '?') + '</span><span>' + esc(x.texto) + '</span>' +
           (x.estado !== 'ok' && x.passo !== 'ativacao' ? '<a href="#/os/' + encodeURIComponent(o.id) + '/' + x.passo + '">resolver</a>' : '') + '</li>').join('') + '</ul></section>' +
-        '<section class="sec"><div class="sec-head"><div><h2>Teste com a seed list</h2><p>Copie a jornada para ' + esc(G.base(o.taxonomy)) + '_test, troque a entrada para a Sid list a cross V2 e peça a ativação do teste.</p></div></div><div class="copy-list">' + item('pedido_teste', 1) + '</div></section>' +
+        '<section class="sec"><div class="sec-head"><div><h2>Teste com a seed list</h2><p>Copie a jornada para ' + esc(G.base(o.taxonomy)) + '_test, troque a entrada para a ' + esc(C.CONFIG.SEED_LIST) + ' e peça a ativação do teste.</p></div></div><div class="copy-list">' + item('pedido_teste', 1) + '</div></section>' +
         '<section class="sec"><div class="sec-head"><div><h2>Prints dos testes</h2><p>Anexe os prints de cada canal para entrarem no PPT. Eles ficam só nesta aba e não são salvos.</p></div></div>' +
         (cs.length ? '<div class="prints">' + cs.map(c => '<div class="print-canal"><div class="lab"><b>' + esc(c) + '</b><span class="hint">' + ((prints[c] || []).length === 1 ? '1 imagem' : (prints[c] || []).length + ' imagens') + '</span><label class="btn btn-sm">Anexar<input type="file" accept="image/*" multiple hidden data-print="' + esc(c) + '"></label>' +
           ((prints[c] || []).length ? '<button class="btn btn-sm btn-quiet" data-limpar="' + esc(c) + '">Limpar</button>' : '') + '</div><div class="thumbs">' + (prints[c] || []).map(im => '<img src="' + im.url + '" alt="Print de ' + esc(c) + ': ' + esc(im.nome) + '">').join('') + '</div></div>').join('') + '</div>'
@@ -1021,6 +1063,119 @@
     }
   }
 
+  // ------------------------------------------------------------- diálogos
+  // dialogo({ titulo, corpo (HTML), botoes: [{ valor, texto, primario, perigo }] }) → Promise(valor | null)
+  function dialogo(op) {
+    return new Promise(ok => {
+      const d = document.createElement('dialog');
+      d.className = 'dlg';
+      d.innerHTML = '<form method="dialog"><h2>' + esc(op.titulo) + '</h2><div class="dlg-corpo">' + op.corpo + '</div><div class="dlg-acoes">' +
+        op.botoes.map(b => '<button class="btn ' + (b.primario ? 'btn-primary' : 'btn-quiet') + (b.perigo ? ' btn-danger' : '') + '" value="' + esc(b.valor) + '">' + esc(b.texto) + '</button>').join('') +
+        '<button class="btn btn-quiet" value="">Cancelar</button></div></form>';
+      document.body.appendChild(d);
+      let valor = null;
+      d.addEventListener('close', () => { const form = d.querySelector('form'); const campos = Object.fromEntries(new FormData(form).entries()); d.remove(); ok(valor ? { valor, campos } : null); });
+      d.querySelectorAll('.dlg-acoes button').forEach(b => b.addEventListener('click', () => { valor = b.value || null; }));
+      d.showModal();
+      const foco = d.querySelector('input, .dlg-acoes .btn-primary'); if (foco) foco.focus();
+    });
+  }
+
+  // ------------------------------------------------------------- backup
+  const BACKUP_KEY = 'akross_ultimo_backup';
+  const diasDesde = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 864e5);
+  function renderBackupInfo() {
+    const el = $('#backupInfo'); if (!el) return;
+    let ultimo = null; try { ultimo = localStorage.getItem(BACKUP_KEY); } catch (e) { /* */ }
+    const n = ultimo ? diasDesde(ultimo) : null;
+    el.textContent = !ultimo ? 'Nenhum backup baixado' : n === 0 ? 'Backup feito hoje' : 'Backup há ' + n + (n === 1 ? ' dia' : ' dias');
+    el.classList.toggle('velho', data.os.length > 0 && (n === null || n > 7));
+  }
+  function baixarArquivo(nome, texto) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
+    a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const carimbo = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  function baixarBackupCompleto(prefixo) {
+    salvarAgora();
+    baixarArquivo((prefixo || 'jornadas-akross-backup') + '-' + carimbo() + '.json', JSON.stringify(D.paraPersistir(data), null, 2));
+  }
+  async function backup() {
+    const r = await dialogo({
+      titulo: 'Baixar backup',
+      corpo: '<p class="aviso-lgpd"><b>O arquivo contém dados pessoais</b>: nomes e e-mails de solicitantes, responsáveis e autores de comentários do Hike. Guarde em local de acesso restrito e não envie por canais abertos (LGPD).</p>' +
+        '<fieldset class="opcoes"><legend class="sr-only">Tipo de backup</legend>' +
+        '<label><input type="radio" name="tipo" value="completo" checked> <span><b>Completo</b> · restaura tudo neste ou em outro navegador.</span></label>' +
+        '<label><input type="radio" name="tipo" value="anonimo"> <span><b>Sem dados pessoais</b> · nomes viram "[removido]" e e-mails viram "[e-mail removido]". Serve para compartilhar ou relatar problemas; não substitui o completo.</span></label></fieldset>' +
+        '<div class="f"><label for="bkSenha">Senha para proteger o arquivo (opcional)</label><input id="bkSenha" name="senha" type="password" autocomplete="new-password" placeholder="Deixe vazio para não cifrar"><span class="hint">Cifragem AES-GCM no navegador. Sem a senha não há como recuperar o conteúdo.</span></div>',
+      botoes: [{ valor: 'baixar', texto: 'Baixar', primario: true }],
+    });
+    if (!r) return;
+    salvarAgora();
+    const anonimo = r.campos.tipo === 'anonimo';
+    let conteudo = anonimo ? D.anonimizar(data) : D.paraPersistir(data);
+    let texto = JSON.stringify(conteudo, null, 2);
+    if (r.campos.senha) texto = JSON.stringify(await D.cifrar(texto, r.campos.senha), null, 2);
+    baixarArquivo('jornadas-akross-' + (anonimo ? 'sem-dados-pessoais' : 'backup') + (r.campos.senha ? '-cifrado' : '') + '-' + carimbo() + '.json', texto);
+    if (!anonimo) { try { localStorage.setItem(BACKUP_KEY, agora()); } catch (e) { /* */ } renderBackupInfo(); }
+    toast(anonimo ? 'Backup sem dados pessoais baixado.' : 'Backup baixado.');
+  }
+
+  async function restaurar(arquivo) {
+    let j;
+    try { j = JSON.parse(await arquivo.text()); } catch (e) { toast('Esse arquivo não é um backup do app (JSON inválido).'); return; }
+    if (D.estaCifrado(j)) {
+      const s = await dialogo({ titulo: 'Backup protegido por senha', corpo: '<div class="f"><label for="rsSenha">Senha do arquivo</label><input id="rsSenha" name="senha" type="password" autocomplete="current-password" required></div>', botoes: [{ valor: 'abrir', texto: 'Abrir', primario: true }] });
+      if (!s) return;
+      try { j = JSON.parse(await D.decifrar(j, s.campos.senha || '')); } catch (e) { toast('Não foi possível abrir o backup: ' + e.message + '.'); return; }
+    }
+    if (!j || !Array.isArray(j.os)) { toast('Esse arquivo não é um backup do app.'); return; }
+    const r = await dialogo({
+      titulo: 'Restaurar backup',
+      corpo: '<p>O arquivo tem ' + j.os.length + ' OS; este navegador tem ' + data.os.length + '.' + (j.anonimizado ? ' <b>Atenção:</b> é um backup sem dados pessoais (nomes e e-mails foram removidos).' : '') + '</p>' +
+        '<ul class="pre"><li><b>Mesclar</b> junta as duas listas pela OS; quando a mesma OS está nos dois, fica a atualizada mais recentemente.</li><li><b>Substituir</b> apaga as OS deste navegador e deixa só as do arquivo.</li></ul>' +
+        '<p class="hint">Antes de aplicar, o app baixa automaticamente uma cópia do estado atual.</p>',
+      botoes: [{ valor: 'mesclar', texto: 'Mesclar', primario: true }, { valor: 'substituir', texto: 'Substituir', perigo: true }],
+    });
+    if (!r) return;
+    if (data.os.length) baixarBackupCompleto('jornadas-akross-antes-de-restaurar');
+    j.os.forEach(migrar);
+    if (r.valor === 'substituir') data.os = j.os;
+    else data.os = D.mesclar(data.os, j.os).os;
+    // Restaurar é uma decisão explícita: grava a lista inteira, sem mesclar com outras abas.
+    sync.sujas = new Set(data.os.map(o => o.id)); sync.forcar = new Set(sync.sujas); sync.base = {};
+    sync.excluidas = new Set((lerGravado()?.os || []).map(o => o.id).filter(id => !data.os.some(o => o.id === id)));
+    salvarAgora();
+    toast(r.valor === 'substituir' ? 'Backup restaurado.' : 'Backup mesclado.');
+    ir('#/');
+  }
+
+  async function limparEncerradas() {
+    const ehEncerrada = (o) => C.ETAPAS_ENCERRADAS.includes(o.stage);
+    const passo1 = await dialogo({
+      titulo: 'Apagar OS encerradas',
+      corpo: '<p>Apaga deste navegador as OS em Produção, Finalização ou Canceladas que não são atualizadas há mais de:</p><div class="f"><label for="lpDias">Dias sem atualização</label><input id="lpDias" name="dias" type="number" min="1" value="90" required></div>',
+      botoes: [{ valor: 'ver', texto: 'Ver quais seriam apagadas', primario: true }],
+    });
+    if (!passo1) return;
+    const dias = Math.max(1, Number(passo1.campos.dias) || 90);
+    const alvo = D.encerradasAntigas(data.os, dias, ehEncerrada);
+    if (!alvo.length) { toast('Nenhuma OS encerrada há mais de ' + dias + ' dias.'); return; }
+    const r = await dialogo({
+      titulo: 'Apagar ' + alvo.length + (alvo.length > 1 ? ' OS?' : ' OS?'),
+      corpo: '<p>Estas OS serão apagadas deste navegador:</p><ul class="pre lista-apagar">' + alvo.map(o => '<li><b>' + esc(o.number || 'sem número') + '</b> · ' + esc(o.title || 'Sem título') + ' · ' + esc(o.stage) + ' · atualizada em ' + esc(dataHora(o.updated)) + '</li>').join('') + '</ul><p class="hint">Antes de apagar, o app baixa automaticamente um backup completo.</p>',
+      botoes: [{ valor: 'apagar', texto: 'Apagar ' + alvo.length, primario: true, perigo: true }],
+    });
+    if (!r) return;
+    baixarBackupCompleto('jornadas-akross-antes-de-limpar');
+    const ids = new Set(alvo.map(o => o.id));
+    ids.forEach(id => sync.excluidas.add(id));
+    data.os = data.os.filter(o => !ids.has(o.id));
+    salvarAgora();
+    toast(alvo.length + (alvo.length > 1 ? ' OS apagadas.' : ' OS apagada.'));
+    ir('#/');
+  }
+
   // ------------------------------------------------------------- ações gerais
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-acao]'); if (!b) return;
@@ -1031,9 +1186,12 @@
       case 'nova': criarEmBranco(); break;
       case 'excluir':
         if (o && confirm('Excluir a OS ' + (o.number || o.title || '') + ' deste navegador? Isso não pode ser desfeito (a não ser por um backup).')) {
-          data.os = data.os.filter(x => x.id !== o.id); salvar(); toast('OS excluída.'); ir('#/');
+          sync.excluidas.add(o.id); data.os = data.os.filter(x => x.id !== o.id); salvarAgora(); toast('OS excluída.'); ir('#/');
         }
         break;
+      case 'backup-agora': baixarBackupCompleto(); try { localStorage.setItem(BACKUP_KEY, agora()); } catch (e) { /* cheio */ } renderBackupInfo(); break;
+      case 'recarregar': location.reload(); break;
+      case 'manter-minha': sync.conflitos.forEach(id => sync.forcar.add(id)); salvarAgora(); break;
       case 'revisar': if (o) { o.revisado = agora(); log(o, 'Briefing revisado', ''); salvar(); $('#diag').innerHTML = htmlDiag(o); atualizarCabecalho(o); } break;
       case 'desrevisar': if (o) { o.revisado = null; log(o, 'Revisão desfeita', ''); salvar(); $('#diag').innerHTML = htmlDiag(o); atualizarCabecalho(o); } break;
     }
@@ -1048,25 +1206,16 @@
     const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark';
     try { localStorage.setItem('akross_theme', d.dataset.theme); } catch (e) { /* sem armazenamento */ }
   });
-  $('#btnBackup').addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = 'jornadas-akross-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); URL.revokeObjectURL(a.href);
-    toast('Backup baixado.');
-  });
+  $('#btnBackup').addEventListener('click', backup);
   $('#btnRestaurar').addEventListener('click', () => $('#jsonInput').click());
-  $('#jsonInput').addEventListener('change', async e => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    try {
-      const j = JSON.parse(await f.text()); if (!Array.isArray(j.os)) throw new Error('formato inválido');
-      if (confirm('Substituir as ' + data.os.length + ' OS deste navegador pelas ' + j.os.length + ' do backup?')) { j.os.forEach(migrar); data = j; salvar(); toast('Backup restaurado.'); ir('#/'); }
-    } catch (err) { toast('Não foi possível restaurar: ' + err.message + '.'); }
-  });
+  $('#jsonInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restaurar(f); });
+  $('#btnLimpar').addEventListener('click', limparEncerradas);
   // Soltar um PDF em qualquer lugar da janela também importa.
   window.addEventListener('dragover', e => e.preventDefault());
   window.addEventListener('drop', e => { e.preventDefault(); if (e.target.closest && e.target.closest('#drop')) return; const f = e.dataTransfer?.files?.[0]; if (f) importarPDF(f, null); });
 
-  salvar();
+  salvarAgora(); // grava o que a migração normalizou
   renderLinks(false);
+  renderBackupInfo();
   render();
 })();

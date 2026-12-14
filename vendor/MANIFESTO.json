@@ -1,0 +1,54 @@
+{
+  "geradoEm": "2026-12-14",
+  "versoes": {
+    "pdfjs-dist": "3.11.174",
+    "tesseract.js": "5.1.1",
+    "tesseract.js-core": "5.1.1",
+    "@tesseract.js-data/por": "1.0.0",
+    "pptxgenjs": "3.12.0",
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "@fontsource/ibm-plex-mono": "5.3.2"
+  },
+  "arquivos": {
+    "pdf.min.js": {
+      "origem": "pdfjs-dist/build/pdf.min.js",
+      "sha384": "sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e",
+      "bytes": 320004
+    },
+    "pdf.worker.min.js": {
+      "origem": "pdfjs-dist/build/pdf.worker.min.js",
+      "sha384": "sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2",
+      "bytes": 1087212
+    },
+    "tesseract.min.js": {
+      "origem": "tesseract.js/dist/tesseract.min.js",
+      "sha384": "sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F",
+      "bytes": 66695
+    },
+    "tesseract-worker.js": {
+      "origem": "tesseract.js/dist/worker.min.js",
+      "sha384": "sha384-0/ducw2wqX6XAqkCaKlaqJSxhxDRYpb1oqU9q+O/Oo/9xSXJTqxcWqZPXHcfVdU9",
+      "bytes": 125847
+    },
+    "tesseract-core.js": {
+      "origem": "tesseract.js-core/tesseract-core-simd-lstm.wasm.js",
+      "sha384": "sha384-VaabYRzp4uEvH256TE84B6hRCyXYTzuqGrT98HsTjUEpug8aZRP9p3mP078uFvmk",
+      "bytes": 3940501
+    },
+    "por-traineddata.js": {
+      "origem": "@tesseract.js-data/por/4.0.0_best_int/por.traineddata.gz",
+      "sha384": "sha384-4uO1nRfZvFSaa5+rW3QIRHjQ3q+bisMtEx3lTa63vsNUWsgVgPea3YaqXh85TRFt",
+      "bytes": 1856404
+    },
+    "pptxgen.bundle.js": {
+      "origem": "pptxgenjs/dist/pptxgen.bundle.js",
+      "sha384": "sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ",
+      "bytes": 477529
+    },
+    "fontes.css": {
+      "origem": "@fontsource/ibm-plex-sans, @fontsource/ibm-plex-mono",
+      "sha384": "sha384-hYc1CTCA10gMckjYvKjuXIGahyOzuMs9n11m31DXB/of590tsJRd3w15byHxXC49",
+      "bytes": 165504
+    }
+  }
+}

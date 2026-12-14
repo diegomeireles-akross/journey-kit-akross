@@ -78,14 +78,8 @@ test('itensChecklist(): ids das seções fixas são "seção_item"', () => {
   assert.ok(!s.some(sec => sec.titulo === 'Por canal'));
 });
 
-test('itensChecklist(): seção "Por canal" hoje usa ids posicionais (muda ao trocar canais)', () => {
-  const si = C.CHECKLIST.findIndex(([t]) => t === 'Por canal');
-  const porCanal = (cs) => R.itensChecklist(osFicticia({ channels: cs })).find(s => s.titulo === 'Por canal').itens.filter(i => i.canal);
-  const tres = porCanal(['E-mail', 'SMS', 'RCS']);
-  const sms = porCanal(['SMS', 'RCS']);
-  // Mesmo item de SMS recebe ids diferentes conforme a lista de canais: é o defeito que a fase 1.1 corrige.
-  const idSmsComEmail = tres.find(i => i.canal === 'SMS').id;
-  const idSmsSemEmail = sms.find(i => i.canal === 'SMS').id;
-  assert.notEqual(idSmsComEmail, idSmsSemEmail);
-  assert.equal(idSmsSemEmail, si + '_' + (C.CHECKLIST.find(([t]) => t === 'Por canal')[1].length + 0));
+// Fase 1.1 (CHANGELOG): os ids da seção "Por canal" deixaram de ser posicionais. Ver dados.test.js.
+test('itensChecklist(): seção "Por canal" usa ids "canal_<Canal>_<n>"', () => {
+  const itens = R.itensChecklist(osFicticia({ channels: ['SMS'] })).find(s => s.titulo === 'Por canal').itens;
+  assert.deepEqual(itens.map(i => i.id), C.CHECKLIST_CANAL.SMS.map((t, k) => 'canal_SMS_' + k));
 });
