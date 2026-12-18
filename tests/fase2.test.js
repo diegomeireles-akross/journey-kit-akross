@@ -25,7 +25,8 @@ test('resumo: Markdown com identificação, nomes copiados, queries, copy valida
   assert.match(md, /- \[ \] Data Extension de histórico:/);
   assert.match(md, /```sql\nSELECT\n {4}DE1\.SubscriberKey/);
   assert.match(md, /### SMS \(nativo\)[\s\S]*Erro: Tem acento ou cedilha/);
-  assert.match(md, /### Briefing e pré-requisitos \(1\/\d+\)/);
+  assert.match(md, /### Briefing e pré-requisitos \(\d+\/\d+\)/);
+  assert.match(md, /- \[x\] Segmento localizado[^\n]*verificado pelo sistema · Evidência: Segmento: 20260105\\_100001/);
   assert.match(md, /Nota: conferido com o PDF/);
   assert.match(md, /## Histórico\n\n- \d{2}\/12\/2026 \d{2}:\d{2} · OS criada pelo PDF: os\.pdf/);
 });

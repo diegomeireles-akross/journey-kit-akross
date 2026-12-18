@@ -4,6 +4,15 @@ Mudanças de regra de negócio (taxonomias, shortcodes, limites de copy, formato
 
 ## Não publicado
 
+### Checklist por exceção
+- O sistema verifica 8 itens só com os dados da OS: plataforma e título, e-mail corporativo, colunas, segmento, regras da query, variáveis do SMS, Checklist de Ativação gerado e etapa finalizada. Cada um mostra o resultado (verificado, divergência ou "ainda não dá para verificar"), a evidência e um botão **Contestar**.
+- 13 itens ganham apoio: o app mostra o que já sabe (nome copiado, texto enviado, prints, datas), mas quem marca é a pessoa.
+- A tela mostra primeiro divergências e pendências; os itens verificados ficam recolhidos por seção. O resumo no topo traz verificados, divergências, com você e feitos.
+- "Não se aplica" nos itens condicionais (0_2, 0_3, 1_5, 2_2), registrado no histórico.
+- **Mudança de texto de regra:** o item 1_0 passou a tratar só da execução no Query Studio e do volume; o conteúdo da query virou o item novo 1_6, automático. O item 0_3 foi reescrito para "Só canais Custom". Ids preservados; o 1_6 entrou no fim da seção.
+- Progresso, pré-checagem da ativação e resumo da OS contam os itens verificados pelo sistema e trazem a evidência.
+- Classificação completa e perguntas ao time em `docs/CHECKLIST.md`.
+
 ### Claude no app (API com a chave da pessoa)
 - O app passa a se chamar **Akross Journey Kit** (título, barra lateral, README e resumo).
 - Botão **Claude** na barra lateral: chave de API e modelo (Sonnet 5.5 por padrão; Opus 5.5 e Haiku 5.5 opcionais), guardados só em `localStorage` (`akross_claude`), fora de backup e resumo. Gasto estimado do mês na barra lateral.

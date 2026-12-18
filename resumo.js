@@ -84,12 +84,16 @@
     });
 
     L.push('## Checklist', '');
+    const ver = R.verificarChecklist(o);
     R.itensChecklist(o).forEach(sec => {
-      const feitos = sec.itens.filter(i => o.checks[i.id] && o.checks[i.id].done).length;
+      const feitos = sec.itens.filter(i => R.itemConcluido(o, i.id, ver)).length;
       L.push('### ' + linha(sec.titulo) + ' (' + feitos + '/' + sec.itens.length + ')', '');
       sec.itens.forEach(i => {
-        const v = o.checks[i.id] || {};
-        L.push('- [' + (v.done ? 'x' : ' ') + '] ' + (i.canal ? i.canal + ': ' : '') + linha(i.texto) + (v.done && v.at ? ' · ' + dataHora(v.at) : '') + (tem(v.note) ? ' · Nota: ' + linha(v.note) : ''));
+        const v = o.checks[i.id] || {}, st = R.situacaoItem(o, i.id, ver), a = ver[i.id];
+        const marca = ['feito', 'sistema', 'na'].includes(st) ? 'x' : ' ';
+        const quem = st === 'sistema' ? ' · verificado pelo sistema' : st === 'na' ? ' · não se aplica' : st === 'divergente' ? ' · divergência' : (v.done && v.at ? ' · ' + dataHora(v.at) : '');
+        const prova = a && (st === 'sistema' || st === 'divergente' || v.contestado) ? ' · Evidência: ' + linha(a.evidencia.join(' ')) : '';
+        L.push('- [' + marca + '] ' + (i.canal ? i.canal + ': ' : '') + linha(i.texto) + quem + (v.contestado ? ' · contestado' : '') + prova + (tem(v.note) ? ' · Nota: ' + linha(v.note) : ''));
       });
       L.push('');
     });
