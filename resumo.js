@@ -22,7 +22,7 @@
     const b = G.base(o.taxonomy);
     const cs = o.channels || [];
     L.push('# Resumo da OS ' + linha(o.number || 'sem número') + (tem(o.title) ? ' · ' + linha(o.title) : ''), '');
-    L.push('Gerado em ' + dataHora(agora || new Date().toISOString()) + ' pelo Jornadas Akross' + (C.RULES_VERSION ? ' (regras ' + C.RULES_VERSION + ')' : '') + '.', '');
+    L.push('Gerado em ' + dataHora(agora || new Date().toISOString()) + ' pelo Akross Journey Kit' + (C.RULES_VERSION ? ' (regras ' + C.RULES_VERSION + ')' : '') + '.', '');
 
     L.push('## Identificação', '');
     const total = Number(String(o.segment.total || '').replace(/\D/g, ''));
@@ -57,6 +57,14 @@
       L.push('### ' + linha(i.nome) + (cp ? ' · copiada em ' + dataHora(cp.em) : ''), '', '```sql', i.valor, '```', '');
     });
     q.avisos.filter(a => iq.length).forEach(a => L.push('- Aviso: ' + linha(a)));
+    const qi = o.ia && o.ia.query && o.ia.query.dados;
+    if (qi) {
+      [['Query de disparo (Claude)', qi.disparo], ['Query de histórico (Claude)', qi.historico]].filter(([, x]) => x && x.sql).forEach(([nome, x]) => {
+        L.push('', '### ' + nome + ' · ' + linha(x.target) + ' · ' + linha(x.acao), '', '```sql', x.sql, '```');
+      });
+      qi.filtros.forEach(f => L.push('- Filtro: ' + linha(f.regra)));
+      L.push('');
+    }
     if (iq.length && q.avisos.length) L.push('');
 
     L.push('## Copy por canal', '');
