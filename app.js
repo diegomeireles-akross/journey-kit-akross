@@ -186,6 +186,7 @@
   // --------------------------------------------------------- cálculos da OS
   // Regras puras (testáveis no Node) ficam em regras.js.
   const R = window.JKRegras;
+  const { verificarChecklist, situacaoItem, itemConcluido, CONDICIONAIS } = R;
   const { tipoDe, camposDaOS, itensChecklist, problemasCopy, copyVazia, nomesDaOS, topEfetivo, quarentenaEfetiva, queriesDaOS, camposInexistentes, itensQuery, marcado } = R;
   const guiaEtapa = (o) => C.GUIA_ETAPA[o.stage] || C.GUIA_ETAPA[C.ETAPAS[0]];
 
@@ -205,7 +206,7 @@
     const p = {
       nomes: { f: nomes.filter(i => marcado(o, i.id, i.valor)).length, t: nomes.length },
       queries: { f: qi.filter(i => marcado(o, i.id, i.valor)).length, t: qi.length || 2 },
-      checklist: { f: chk.filter(i => o.checks[i.id]?.done).length, t: chk.length },
+      checklist: (() => { const ver = verificarChecklist(o); return { f: chk.filter(i => itemConcluido(o, i.id, ver)).length, t: chk.length }; })(),
       revisado: !!o.revisado,
     };
     const f = p.nomes.f + p.queries.f + p.checklist.f + (p.revisado ? 1 : 0);
@@ -913,20 +914,53 @@
   }
 
   // ------------------------------------------------------ passo: checklist
+  // Checklist por exceção: o sistema verifica o que os dados da OS permitem (com evidência e opção de
+  // contestar); a pessoa vê primeiro as divergências e o que só ela pode fazer.
+  const ROTULO_SIT = { sistema: 'Verificado pelo sistema', divergente: 'Divergência', pendente: 'Ainda não dá para verificar', feito: 'Feito', na: 'Não se aplica', aberto: '' };
+  const ORDEM_SIT = { divergente: 0, pendente: 1, aberto: 2, feito: 3, na: 4, sistema: 5 };
   function pChecklist(o, el) {
     const desenhar = () => comFoco(desenharSemFoco);
     const desenharSemFoco = () => {
+      const ver = verificarChecklist(o, { prints: Object.values(printsMem[o.id] || {}).reduce((a, l) => a + l.length, 0) });
       const secs = itensChecklist(o);
-      el.innerHTML = '<section class="sec"><div class="sec-head"><div><h2>Checklist de construção e ativação</h2><p>Baseado no manual, no checklist de ativação do SMIT e no vídeo "Antes de ativar a jornada".</p></div></div>' +
-        secs.map(s => { const f = s.itens.filter(i => o.checks[i.id]?.done).length; return '<div class="chk-sec"><h3>' + esc(s.titulo) + '<span class="pill' + (f === s.itens.length ? ' ok' : '') + '">' + f + '/' + s.itens.length + '</span></h3><div class="chk-list">' +
-          s.itens.map(i => { const v = o.checks[i.id] || {}; return '<div class="chk-item' + (v.done ? ' feito' : '') + '"><input type="checkbox" id="k_' + i.id + '" data-k="' + i.id + '"' + (v.done ? ' checked' : '') + '>' +
-            '<label for="k_' + i.id + '"><span class="txt">' + (i.canal ? '<span class="canal-pre">' + esc(i.canal) + ':</span> ' : '') + esc(i.texto) + '</span>' + (v.done && v.at ? '<br><span class="quando">feito em ' + dataHora(v.at) + '</span>' : '') + '</label>' +
-            '<button class="btn btn-quiet btn-sm nota-btn" data-nota="' + i.id + '">' + (v.note ? 'Nota' : 'Anotar') + '</button>' +
-            (v.note || notasAbertas.has(i.id) ? '<textarea data-n="' + i.id + '" placeholder="Observação, link de evidência, quem aprovou…">' + esc(v.note || '') + '</textarea>' : '') + '</div>'; }).join('') + '</div></div>'; }).join('') + '</section>';
-      $$('[data-k]', el).forEach(cb => cb.addEventListener('change', () => {
-        const v = o.checks[cb.dataset.k] = o.checks[cb.dataset.k] || {}; v.done = cb.checked; v.at = cb.checked ? agora() : null;
-        log(o, 'Checklist', (cb.checked ? 'Concluído: ' : 'Reaberto: ') + cb.closest('.chk-item').querySelector('.txt').textContent.slice(0, 80)); salvar(); desenhar(); atualizarCabecalho(o);
-      }));
+      const todos = secs.flatMap(sc => sc.itens);
+      const sit = Object.fromEntries(todos.map(i => [i.id, situacaoItem(o, i.id, ver)]));
+      const n = (k) => todos.filter(i => sit[i.id] === k).length;
+      const comVoce = todos.filter(i => ['aberto', 'pendente', 'divergente'].includes(sit[i.id])).length;
+      const evid = (i) => { const a = ver[i.id]; if (!a) return ''; return '<ul class="evid">' + a.evidencia.map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' + (a.alvo && sit[i.id] !== 'sistema' ? '<button type="button" class="btn btn-quiet btn-sm" data-ir="' + esc(a.alvo) + '">' + (a.alvo.startsWith('passo:') ? 'Abrir ' + esc(NOME_PASSO[a.alvo.slice(6)]) : 'Ir ao campo') + '</button>' : ''); };
+      const linha = (i) => {
+        const v = o.checks[i.id] || {}, st = sit[i.id], a = ver[i.id];
+        const marcavel = !(st === 'sistema');
+        const quem = st === 'sistema' ? '' : (v.done && v.at ? '<span class="quando">feito em ' + dataHora(v.at) + (v.por === 'pessoa' || !v.por ? '' : '') + '</span>' : v.na && v.at ? '<span class="quando">não se aplica · ' + dataHora(v.at) + '</span>' : '');
+        return '<div class="chk-item sit-' + st + (v.done || st === 'sistema' || st === 'na' ? ' feito' : '') + '">' +
+          (marcavel ? '<input type="checkbox" id="k_' + i.id + '" data-k="' + i.id + '"' + (v.done ? ' checked' : '') + (v.na ? ' disabled' : '') + '>' : '<span class="auto-ok" aria-hidden="true">✓</span>') +
+          '<div class="chk-corpo"><label' + (marcavel ? ' for="k_' + i.id + '"' : '') + '><span class="txt">' + (i.canal ? '<span class="canal-pre">' + esc(i.canal) + ':</span> ' : '') + esc(i.texto) + '</span></label>' +
+          (ROTULO_SIT[st] ? ' <span class="sit sit-' + st + '">' + ROTULO_SIT[st] + (a && a.tipo === 'auto' && v.contestado ? '' : '') + '</span>' : '') +
+          (a && a.tipo === 'apoio' ? ' <span class="sit sit-apoio">o app já sabe</span>' : '') + (v.contestado ? ' <span class="sit sit-contestado">contestado por você</span>' : '') +
+          (quem ? '<br>' + quem : '') + evid(i) +
+          (v.note || notasAbertas.has(i.id) ? '<textarea data-n="' + i.id + '" placeholder="Observação, link de evidência, quem aprovou…">' + esc(v.note || '') + '</textarea>' : '') + '</div>' +
+          '<div class="chk-acoes">' +
+          (a && a.tipo === 'auto' && st === 'sistema' ? '<button type="button" class="btn btn-quiet btn-sm" data-contestar="' + i.id + '" title="Discorda do sistema? O item volta para você marcar.">Contestar</button>' : '') +
+          (a && a.tipo === 'auto' && v.contestado ? '<button type="button" class="btn btn-quiet btn-sm" data-aceitar="' + i.id + '">Voltar ao sistema</button>' : '') +
+          (CONDICIONAIS.has(i.id) && !v.done ? '<button type="button" class="btn btn-quiet btn-sm" data-na="' + i.id + '">' + (v.na ? 'Se aplica' : 'Não se aplica') + '</button>' : '') +
+          '<button class="btn btn-quiet btn-sm nota-btn" data-nota="' + i.id + '">' + (v.note ? 'Nota' : 'Anotar') + '</button></div></div>';
+      };
+      el.innerHTML = '<section class="sec"><div class="sec-head"><div><h2>Checklist de construção e ativação</h2><p>O sistema confere o que os dados da OS permitem e mostra a evidência. Você resolve as divergências e o que acontece fora do app.</p></div></div>' +
+        '<div class="chk-resumo" role="status"><span><b>' + n('sistema') + '</b> verificados pelo sistema</span><span class="' + (n('divergente') ? 'tem' : '') + '"><b>' + n('divergente') + '</b> divergências</span><span><b>' + comVoce + '</b> com você</span><span><b>' + (n('feito') + n('na')) + '</b> feitos por você</span></div>' +
+        secs.map(sc => {
+          const f = sc.itens.filter(i => ['feito', 'sistema', 'na'].includes(sit[i.id])).length;
+          const abertos = sc.itens.filter(i => sit[i.id] !== 'sistema').sort((x, y) => ORDEM_SIT[sit[x.id]] - ORDEM_SIT[sit[y.id]]);
+          const doSistema = sc.itens.filter(i => sit[i.id] === 'sistema');
+          return '<div class="chk-sec"><h3>' + esc(sc.titulo) + '<span class="pill' + (f === sc.itens.length ? ' ok' : '') + '">' + f + '/' + sc.itens.length + '</span></h3><div class="chk-list">' +
+            abertos.map(linha).join('') +
+            (doSistema.length ? '<details class="chk-sistema"><summary>' + doSistema.length + (doSistema.length > 1 ? ' itens verificados' : ' item verificado') + ' pelo sistema</summary>' + doSistema.map(linha).join('') + '</details>' : '') +
+            '</div></div>';
+        }).join('') + '</section>';
+      const registrar = (id, campos, texto) => { o.checks[id] = Object.assign(o.checks[id] || {}, campos); log(o, 'Checklist', texto + ': ' + todos.find(i => i.id === id).texto.slice(0, 80)); salvar(); desenhar(); atualizarCabecalho(o); };
+      $$('[data-k]', el).forEach(cb => cb.addEventListener('change', () => registrar(cb.dataset.k, { done: cb.checked, at: cb.checked ? agora() : null, por: 'pessoa' }, cb.checked ? 'Concluído' : 'Reaberto')));
+      $$('[data-contestar]', el).forEach(b => b.addEventListener('click', () => { registrar(b.dataset.contestar, { contestado: true, at: agora() }, 'Contestado (sistema dizia ok; evidência: ' + ver[b.dataset.contestar].evidencia.join(' ') + ')'); notasAbertas.add(b.dataset.contestar); desenhar(); }));
+      $$('[data-aceitar]', el).forEach(b => b.addEventListener('click', () => registrar(b.dataset.aceitar, { contestado: false, done: false }, 'Devolvido ao sistema')));
+      $$('[data-na]', el).forEach(b => b.addEventListener('click', () => { const id = b.dataset.na; const na = !(o.checks[id] || {}).na; registrar(id, { na, at: na ? agora() : null }, na ? 'Não se aplica' : 'Voltou a se aplicar'); }));
       $$('[data-nota]', el).forEach(b => b.addEventListener('click', () => { notasAbertas.add(b.dataset.nota); desenhar(); $('[data-n="' + b.dataset.nota + '"]', el)?.focus(); }));
       $$('[data-n]', el).forEach(t => t.addEventListener('change', () => { const v = o.checks[t.dataset.n] = o.checks[t.dataset.n] || {}; v.note = t.value; notasAbertas.delete(t.dataset.n); salvar(); }));
     };
@@ -943,7 +977,7 @@
     WhatsApp: [['FormattedE164PhoneNumber']],
     WibPush: [['Wibpush_Phone_Number'], ['Wibpush_Enabled_Flag']],
   };
-  const feito = (o, id) => !!o.checks[id]?.done;
+  const feito = (o, id) => itemConcluido(o, id, verificarChecklist(o));
 
   function preChecagem(o) {
     const p = progresso(o), cs = o.channels || [], at = o.ativacao || {};

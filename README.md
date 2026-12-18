@@ -21,7 +21,8 @@ as análises do Claude, que chamam a API da Anthropic com a sua chave (veja "Cla
 5. **Canais**: escolha o tipo de atividade (nativa ou Custom), valide a copy (limites, acentos, sintaxe e existência das variáveis;
    no SMS, codificação GSM-7 × UCS-2 e número de mensagens com variáveis estimadas), siga o passo a passo de configuração e copie
    os trechos obrigatórios do e-mail (tracking e footer).
-6. **Checklist**: acompanhe a construção, o teste e a ativação, com notas por item.
+6. **Checklist**: o sistema confere o que os dados da OS permitem, com evidência e botão Contestar; você vê primeiro as divergências
+   e o que só você pode fazer. Detalhes e classificação de cada item em [`docs/CHECKLIST.md`](docs/CHECKLIST.md).
 7. **Ativação**: confira a pré-checagem, anexe os prints dos testes e baixe o **Checklist de Ativação em PPT**. Os e-mails ao
    solicitante e ao SMIT e o agendamento da automação saem prontos para copiar.
 
