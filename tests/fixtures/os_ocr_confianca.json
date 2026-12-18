@@ -1,0 +1,13 @@
+{
+  "modo": "ocr",
+  "linhas": [
+    { "pagina": 1, "textos": ["Nr Jornada", "100007"], "confs": [95, 96] },
+    { "pagina": 1, "textos": ["E-mail Responsável Estratégia", "pessoa.teste(Qclaro.com.br"], "confs": [94, 12] },
+    { "pagina": 1, "textos": ["Centro de Custo", "10MZBR1S13"], "confs": [95, 91] },
+    { "pagina": 1, "textos": ["Atualizado por", "Pessoa Sintética"], "confs": [90, 88] },
+    { "pagina": 1, "textos": ["Encerrado em", "31/12/1969 21:00"], "confs": [96, 96] },
+    { "pagina": 2, "textos": ["Ciclo de Vida - Móvel", "O4-RENTABILIZACAO"], "confs": [92, 33] },
+    { "pagina": 2, "textos": ["Descrição do Caso de Uso", "Texto que começa na página 2"], "confs": [90, 93] },
+    { "pagina": 3, "quebra": "inicio", "textos": ["", "e continua na página 3"], "confs": [null, 41] }
+  ]
+}

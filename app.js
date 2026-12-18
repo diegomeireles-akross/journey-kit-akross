@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const C = window.JKConteudo, G = window.JKGeradores;
+  const C = window.JKConteudo, G = window.JKGeradores, D = window.JKDados;
   const STORE = 'akross_jornadas_v1';
   const PASSOS = [
     ['briefing', 'Briefing'], ['nomes', 'Nomes'], ['queries', 'Segmento e queries'],
@@ -24,38 +24,30 @@
   const dataHora = (iso) => { try { const d = new Date(iso); return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
 
   // ------------------------------------------------------------------ dados
+  // Estado de gravação entre abas: "base" é o updated de cada OS na última leitura/gravação desta aba.
+  const sync = { base: {}, sujas: new Set(), excluidas: new Set(), forcar: new Set(), conflitos: [], externo: false, falhou: false };
   let data = carregar();
   let rota = lerRota();
   let importando = null; // { msg, pct }
   const canalCopyAtivo = {}; // por OS
+  const notasAbertas = new Set(); // ids do checklist com a nota aberta (só na tela, não é gravado)
 
+  function lerGravado() {
+    try { const d = JSON.parse(localStorage.getItem(STORE)); return d && Array.isArray(d.os) ? d : null; } catch (e) { return null; }
+  }
   function carregar() {
-    let d;
-    try { d = JSON.parse(localStorage.getItem(STORE)); } catch (e) { d = null; }
-    if (!d || !Array.isArray(d.os)) d = { os: [] };
+    const d = lerGravado() || { os: [] };
     // Remove a OS fictícia criada pelas primeiras versões, se nunca foi usada.
     d.os = d.os.filter(o => !(o.title === 'Jornada fictícia de retenção' && (o.events || []).length <= 1));
+    d.os.forEach(o => { sync.base[o.id] = o.updated || ''; });
     d.os.forEach(migrar);
     return d;
   }
   function migrar(o) {
-    o.channels = o.channels || (o.channel ? [o.channel] : []);
-    o.messages = o.messages || {};
-    o.checks = o.checks || {};
-    o.events = o.events || [];
-    o.segment = o.segment || {};
-    o.query = o.query || {};
-    o.copiados = o.copiados || {};
-    o.tipos = o.tipos || {};
-    const copies = {};
-    Object.entries(o.copies || {}).forEach(([c, v]) => { copies[c] = typeof v === 'string' ? { texto: v } : (v || {}); });
-    if (o.copy && o.channel && !copies[o.channel]) copies[o.channel] = { texto: o.copy };
-    o.copies = copies;
+    D.migrarOS(o);
     corrigirSalva(o);
     return o;
   }
-  // OS importadas por versões anteriores podem ter taxonomia emendada (uma por canal) ou com erros de OCR
-  // (A1O, 10MZBR1IS13). Corrige com a mesma regra da importação, uma única vez por valor.
   function corrigirSalva(o) {
     const H = window.HikeExtrator;
     if (!H || !H.corrigirTaxonomias || !tem(o.taxonomy)) return;
@@ -71,21 +63,74 @@
       o.events.unshift({ type: 'Taxonomia corrigida', detail: o.taxonomy + ' → ' + nova + (cost !== o.cost ? ' · centro de custo ' + o.cost + ' → ' + cost : ''), at: new Date().toISOString() });
       o.taxonomy = nova; o.cost = cost;
       if (tx.linhas > 1) o.taxonomyCount = tx.linhas;
-      const CANAL = { SMS: 'SMS', RCS: 'RCS', PSH: 'Push', EML: 'E-mail', WPP: 'WhatsApp', WIB: 'WibPush' };
+      const CANAL = window.JKCanais.CANAL_DO_SUFIXO;
       tx.sufixos.forEach(sf => { if (CANAL[sf] && !o.channels.includes(CANAL[sf])) o.channels.push(CANAL[sf]); });
     }
   }
-  function salvar() {
-    try { localStorage.setItem(STORE, JSON.stringify(data)); }
-    catch (e) { toast('Não foi possível salvar: o armazenamento do navegador está cheio. Baixe um backup e apague OS antigas.'); }
+  // salvar(): marca a OS aberta como editada e grava. Com { digitando: true } (eventos "input"),
+  // espera ~400 ms sem novas teclas. salvarAgora() grava já e roda ao sair da página ou trocar de aba.
+  let timerSalvar = null;
+  function salvar(opcoes) {
+    const o = osAtual();
+    if (o) marcarEditada(o);
+    clearTimeout(timerSalvar);
+    if (opcoes && opcoes.digitando) timerSalvar = setTimeout(salvarAgora, 400);
+    else salvarAgora();
   }
+  function marcarEditada(o) { sync.sujas.add(o.id); o.updated = agora(); invalidar(o); }
+  function salvarAgora() {
+    clearTimeout(timerSalvar); timerSalvar = null;
+    const gravado = lerGravado();
+    const plano = D.planejarGravacao(data.os, gravado ? gravado.os : [], { sujas: [...sync.sujas], base: sync.base, excluidas: [...sync.excluidas], forcar: [...sync.forcar] });
+    try {
+      localStorage.setItem(STORE, JSON.stringify(D.paraPersistir({ os: plano.os })));
+    } catch (e) {
+      if (!sync.falhou) { sync.falhou = true; renderAvisos(); }
+      return false;
+    }
+    plano.os.forEach(o => { sync.base[o.id] = o.updated || ''; });
+    sync.sujas.forEach(id => { if (!plano.conflitos.includes(id)) sync.sujas.delete(id); });
+    sync.forcar.clear();
+    const mudouAviso = sync.falhou || String(sync.conflitos) !== String(plano.conflitos);
+    sync.falhou = false; sync.conflitos = plano.conflitos;
+    if (mudouAviso) renderAvisos();
+    return true;
+  }
+  window.addEventListener('beforeunload', () => { if (timerSalvar) salvarAgora(); });
+  window.addEventListener('pagehide', () => { if (timerSalvar) salvarAgora(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && timerSalvar) salvarAgora(); });
+  // Outra aba gravou: avisa e oferece recarregar. As gravações desta aba passam a mesclar por OS.
+  window.addEventListener('storage', e => { if (e.key === STORE && !sync.externo) { sync.externo = true; renderAvisos(); } });
+
+  // Avisos persistentes no topo da área principal.
+  function renderAvisos() {
+    const box = $('#avisos'); if (!box) return;
+    const itens = [];
+    if (sync.falhou) itens.push('<div class="aviso erro" role="alert"><p><b>As últimas mudanças não foram gravadas.</b> O navegador recusou a gravação, provavelmente por falta de espaço. Baixe um backup agora e apague OS antigas.</p><button class="btn btn-primary btn-sm" data-acao="backup-agora">Baixar backup agora</button></div>');
+    if (sync.conflitos.length) {
+      const nomes = sync.conflitos.map(id => { const o = data.os.find(x => x.id === id); return o ? (o.number || o.title || 'sem número') : id; }).join(', ');
+      itens.push('<div class="aviso erro" role="alert"><p><b>Conflito com outra aba.</b> A OS ' + esc(nomes) + ' foi alterada em outra aba depois que você começou a editar aqui. As suas mudanças nela ainda não foram gravadas.</p><button class="btn btn-quiet btn-sm" data-acao="recarregar">Recarregar e ficar com a versão da outra aba</button><button class="btn btn-primary btn-sm" data-acao="manter-minha">Gravar a minha versão</button></div>');
+    } else if (sync.externo) itens.push('<div class="aviso" role="status"><p><b>Os dados foram alterados em outra aba.</b> Recarregue para ver a versão mais recente. Até lá, o que você gravar aqui é mesclado por OS, sem apagar o que a outra aba gravou.</p><button class="btn btn-primary btn-sm" data-acao="recarregar">Recarregar</button></div>');
+    box.innerHTML = itens.join('');
+    box.hidden = !itens.length;
+  }
+
   function log(o, tipo, detalhe) { o.events.unshift({ type: tipo, detail: detalhe, at: agora() }); o.updated = agora(); }
   function osAtual() { return data.os.find(o => o.id === rota.id); }
 
   let toastTimer;
-  function toast(msg) {
-    const t = $('#toast'); t.textContent = msg; t.classList.add('on');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+  // toast(msg) some em 2,6 s; com acao = { rotulo, fazer }, fica 8 s e mostra um botão (ex.: Desfazer).
+  function toast(msg, acao) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.toggle('com-acao', !!acao);
+    if (acao) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-acao'; b.textContent = acao.rotulo;
+      b.addEventListener('click', () => { clearTimeout(toastTimer); t.classList.remove('on', 'com-acao'); acao.fazer(); });
+      t.appendChild(b);
+    }
+    t.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on', 'com-acao'), acao ? 8000 : 2600);
   }
   async function copiarTexto(t) {
     try { await navigator.clipboard.writeText(t); }
@@ -95,6 +140,32 @@
     }
   }
 
+  // ------------------------------------------------------------------ foco e abas (WAI-ARIA)
+  // Redesenhos trocam o HTML inteiro de um trecho: comFoco() devolve o foco ao elemento equivalente.
+  const ATRIBUTOS_FOCO = ['id', 'data-copiar', 'data-alternar', 'data-campo', 'data-k', 'data-nota', 'data-n', 'data-ccanal', 'data-passo', 'data-c', 'data-f', 'data-usar', 'data-resp', 'data-ordem', 'data-canal'];
+  function chaveFoco(el) {
+    if (!el || el === document.body || !el.getAttribute) return null;
+    for (const a of ATRIBUTOS_FOCO) { const v = el.getAttribute(a); if (v) return a === 'id' ? '#' + CSS.escape(v) : '[' + a + '="' + CSS.escape(v) + '"]'; }
+    return null;
+  }
+  function comFoco(fn) {
+    const k = chaveFoco(document.activeElement);
+    fn();
+    if (k && (!document.activeElement || document.activeElement === document.body)) { const el = document.querySelector(k); if (el) el.focus({ preventScroll: true }); }
+  }
+  // Abas: setas esquerda/direita, Home e End movem o foco e ativam a aba (ativação automática).
+  function ligarAbas(lista, ativar) {
+    lista.addEventListener('keydown', e => {
+      const abas = $$('[role="tab"]', lista); const i = abas.indexOf(document.activeElement); if (i < 0) return;
+      const alvo = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: abas.length - 1 }[e.key];
+      if (alvo === undefined) return;
+      e.preventDefault();
+      const aba = abas[(alvo + abas.length) % abas.length];
+      aba.focus(); ativar(aba, true);
+    });
+  }
+  let focoNaAba = false; // a troca de passo veio do teclado na lista de abas: o foco fica na aba
+
   // ------------------------------------------------------------------ rotas
   function lerRota() {
     const m = location.hash.match(/^#\/os\/([^/]+)(?:\/(\w+))?/);
@@ -102,47 +173,32 @@
     return { view: 'home' };
   }
   function ir(hash) { if (location.hash === hash) render(); else location.hash = hash; }
-  window.addEventListener('hashchange', () => { rota = lerRota(); render(); $('#main').scrollTo?.(0, 0); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => {
+    const antes = rota;
+    rota = lerRota(); render(); $('#main').scrollTo?.(0, 0); window.scrollTo(0, 0);
+    // Entre passos da mesma OS, o foco vai para o título do passo (salvo quando veio das setas na lista de abas).
+    if (rota.view === 'os' && antes.view === 'os' && antes.id === rota.id && antes.passo !== rota.passo && !focoNaAba) {
+      const t = $('#osPage .passo-conteudo h2') || $('#osPage h2'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); }
+    } else if (rota.view !== antes.view || rota.id !== antes.id) { const t = $('#main h1'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } }
+    focoNaAba = false;
+  });
 
   // --------------------------------------------------------- cálculos da OS
-  const tipoDe = (o, c) => (C.TIPOS_CANAL[c] || []).includes(o.tipos[c]) ? o.tipos[c] : C.TIPO_PADRAO[c];
-  function nomesDaOS(o) { return G.taxonomias(o.taxonomy, o.channels, o.messages, { numero: o.number, centroCusto: o.cost, tipos: Object.fromEntries((o.channels || []).map(c => [c, tipoDe(o, c)])) }); }
+  // Regras puras (testáveis no Node) ficam em regras.js.
+  const R = window.JKRegras;
+  const { tipoDe, camposDaOS, itensChecklist, problemasCopy, copyVazia, nomesDaOS, topEfetivo, quarentenaEfetiva, queriesDaOS, camposInexistentes, itensQuery, marcado } = R;
   const guiaEtapa = (o) => C.GUIA_ETAPA[o.stage] || C.GUIA_ETAPA[C.ETAPAS[0]];
-  function camposDaOS(o) {
-    return G.campos({ canais: o.channels, tipoPessoa: o.personType, escolhas: o.query.campos || {}, personalizados: o.query.personalizados || [], colunasEntregues: o.segment.columns, camposReais: o.segment.camposReais || [] });
-  }
-  function queriesDaOS(o) {
-    if (!o.query.topManual) o.query.top = G.sugerirTop(o.segment.total).top;
-    if (o.query.quarentena === undefined || o.query.quarentena === '') o.query.quarentena = 7;
-    const colunas = camposDaOS(o).filter(c => c.marcado).map(c => c.expr);
-    const q = G.queries({ entrada: o.segment.entry, taxonomia: o.taxonomy, canais: o.channels, colunas, top: o.query.top, quarentena: o.query.quarentena, numero: o.number });
-    const faltam = camposInexistentes(o);
-    if (q.disparo && faltam.length) q.avisos.unshift('ERRO: estes campos marcados não existem no segmento e a query vai falhar: ' + faltam.join(', ') + '. Desmarque ou corrija o nome.');
-    return q;
-  }
-  function camposInexistentes(o) {
-    return camposDaOS(o).filter(c => c.marcado && c.noSegmento === false).map(c => G.colunaOrigem(c.expr));
-  }
-  function itensQuery(o, q) {
-    const b = G.base(o.taxonomy);
-    if (!q.disparo) return [];
-    const itens = [{ id: 'sql_disparo', nome: 'Query da DE de disparo', valor: q.disparo, dica: 'Teste no Query Studio e salve em QR_' + b + G.DISPARO + ' · destino ' + b + G.DISPARO + ' · Overwrite.' }];
-    if (q.historico) itens.push({ id: 'sql_historico', nome: 'Query da DE de histórico', valor: q.historico, dica: 'Salve em QR_' + b + G.HISTORICO + ' · destino ' + b + G.HISTORICO + ' · Append. Roda depois da query de disparo.' });
-    return itens;
-  }
-  function itensChecklist(o) {
-    return C.CHECKLIST.map(([titulo, itens], si) => {
-      const lista = itens.map((t, ii) => ({ id: si + '_' + ii, texto: t }));
-      if (titulo === 'Por canal') {
-        let ii = 0;
-        (o.channels || []).forEach(c => (C.CHECKLIST_CANAL[c] || []).forEach(t => lista.push({ id: si + '_' + (ii++), texto: t, canal: c })));
-      }
-      return { titulo, itens: lista };
-    }).filter(s => s.itens.length);
-  }
-  const marcado = (o, id, valor) => !!valor && o.copiados[id]?.valor === valor;
 
+  // Cache por OS: a sidebar desenha o progresso de todas as OS a cada redesenho.
+  // A OS editada é invalidada em marcarEditada(); as demais não mudam enquanto a pessoa digita.
+  const cacheProgresso = new WeakMap();
+  function invalidar(o) { cacheProgresso.delete(o); }
   function progresso(o) {
+    let p = cacheProgresso.get(o);
+    if (!p) { p = calcularProgresso(o); cacheProgresso.set(o, p); }
+    return p;
+  }
+  function calcularProgresso(o) {
     const nomes = nomesDaOS(o).grupos.filter(g => !g.opcional).flatMap(g => g.itens);
     const qi = itensQuery(o, queriesDaOS(o));
     const chk = itensChecklist(o).flatMap(s => s.itens);
@@ -167,31 +223,6 @@
   }
   function aaaammdd(v) { const d = parseData(v); return d ? '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') : ''; }
 
-  function problemasCopy(o, canal) {
-    const regra = C.COPY[canal]; if (!regra) return [];
-    const v = o.copies[canal] || {};
-    const r = [];
-    regra.partes.forEach(([k, rot, op]) => {
-      const n = (v[k] || '').length;
-      if (op.max && n > op.max) r.push(['erro', rot + ': ' + n + ' caracteres (máximo ' + op.max + ').']);
-      if (op.palavras) { const w = (v[k] || '').trim() ? v[k].trim().split(/\s+/).length : 0; if (w > op.palavras) r.push(['aviso', rot + ': ' + w + ' palavras (referência ' + op.palavras + ').']); }
-    });
-    return r.concat(regra.regras(v), C.REGRA_LINK(Object.values(v).join(' ')), problemasVariaveis(o, canal));
-  }
-  function problemasVariaveis(o, canal) {
-    if (canal === 'WibPush') return [];
-    const texto = Object.values(o.copies[canal] || {}).join(' ');
-    const tipo = tipoDe(o, canal), r = [];
-    const nativas = [...texto.matchAll(/%%([A-Za-z0-9_]+)%%/g)].map(m => m[1]);
-    const custom = [...texto.matchAll(/<<\$?([A-Za-z0-9_]+)\$?>>/g)].map(m => m[1]);
-    if (tipo === 'custom' && nativas.some(n => !C.VARIAVEIS_SISTEMA.test(n))) r.push(['erro', 'Atividade Custom: use <<Campo>> nas variáveis, não %%Campo%%.']);
-    if (tipo === 'nativo' && custom.length) r.push(['erro', 'Atividade nativa: use %%Campo%% nas variáveis, não <<Campo>>.']);
-    const disponiveis = new Set(camposDaOS(o).filter(c => c.marcado).map(c => G.nomeSaida(c.expr).toLowerCase()));
-    const faltam = [...new Set(nativas.concat(custom))].filter(n => !C.VARIAVEIS_SISTEMA.test(n) && !disponiveis.has(n.toLowerCase()));
-    if (faltam.length) r.push(['aviso', 'Variável sem coluna marcada na DE de disparo: ' + faltam.join(', ') + '. Marque o campo no passo Segmento e queries.']);
-    return r;
-  }
-  const copyVazia = (o, c) => !Object.values(o.copies[c] || {}).some(tem);
 
   function diagnostico(o) {
     const bloq = [], aten = [], info = [];
@@ -212,7 +243,7 @@
     if (!tem(o.measurement)) aten.push('Critérios de sucesso não informados.');
     if (!tem(o.communicationChoice)) aten.push('Tipo de comunicação com o cliente não informado.');
     if (o.architecture && !/salesforce|sfmc|smc/i.test(o.architecture)) aten.push('Arquitetura Martech não é SFMC: confirme a plataforma.');
-    if (o.strategyEmail && !/@(claro\.com\.br|akross\.com\.br)$/i.test(o.strategyEmail)) aten.push('E-mail da estratégia pode não ser corporativo.');
+    if (o.strategyEmail && !window.JKCanais.ehCorporativo(o.strategyEmail)) aten.push('E-mail da estratégia pode não ser corporativo.');
     const hoje = new Date(new Date().toDateString());
     const fim = parseData(o.end); if (fim && fim < hoje) aten.push('Data de fim já passou.');
     if (o.taxonomy) {
@@ -231,7 +262,7 @@
     if (cs.includes('E-mail') && tem(o.segment.columns) && !/e.?mail/i.test(colunas)) aten.push('E-mail: a coluna de e-mail não aparece nas colunas entregues.');
     const link = String(o.communicationLink || '');
     if (/^http:\/\//i.test(link)) aten.push('O link da comunicação usa http://: peça a versão https://.');
-    cs.filter(c => !copyVazia(o, c) && problemasCopy(o, c).some(r => r[0] === 'erro')).forEach(c => aten.push('A copy de ' + c + ' fere as regras do canal (veja o passo Copy).'));
+    cs.filter(c => !copyVazia(o, c) && problemasCopy(o, c).some(r => r[0] === 'erro')).forEach(c => aten.push('A copy de ' + c + ' fere as regras do canal (veja o passo Canais).'));
     if (o.dateTimezoneWarning) aten.push(o.dateTimezoneWarning);
     cs.filter(c => o.copyOrigem?.[c]?.fonte === 'descricao' && !copyVazia(o, c)).forEach(c => aten.push('Copy de ' + c + ' lida da descrição do caso de uso: confira se o texto está completo e no campo certo.'));
     const ROT = { description: 'Descrição do caso de uso' };
@@ -242,6 +273,9 @@
     if ((o.otherChannels || []).length) info.push('A OS também pede canais fora do Journey Builder: ' + o.otherChannels.join(', ') + '.');
     if (o.taxonomyCount > 1) info.push('A OS tem ' + o.taxonomyCount + ' taxonomias, uma por canal: os nomes usam a base comum.');
     if (o.extractionMode === 'ocr') info.push('Campos lidos por OCR: confira taxonomia, centro de custo, datas e e-mails com o PDF.');
+    const duvidosos = Object.entries(o.sources || {}).filter(([k, f]) => f && f.conferir && !(o.editados || {})[k]).map(([k]) => (C.GRUPOS_BRIEFING.flatMap(g => g.campos).find(f => f[0] === k) || [k, k])[1]);
+    if (duvidosos.length) aten.push('OCR com baixa confiança em: ' + duvidosos.join(', ') + '. Confira com o PDF (os campos estão marcados com "conferir").');
+    if ((o.naoReconhecidos || []).length) info.push(o.naoReconhecidos.length + (o.naoReconhecidos.length > 1 ? ' campos do PDF não foram reconhecidos' : ' campo do PDF não foi reconhecido') + ': veja a lista no fim do briefing.');
     return { bloq, aten, info };
   }
 
@@ -288,7 +322,22 @@
   }
 
   // ------------------------------------------------------------ todas as OS
-  const filtros = { etapa: '', canal: '' };
+  const filtros = { etapa: '', canal: '', andamento: false };
+  // Ordenação da fila: coluna escolhida ou, sem escolha, início mais próximo.
+  const ordem = { col: '', dir: 1 };
+  const COLUNAS = [['num', 'Hike'], ['titulo', 'OS'], ['etapa', 'Etapa'], ['prox', 'Próximo passo'], ['inicio', 'Início'], ['pct', 'Progresso'], ['upd', 'Atualizada']];
+  const CHAVE = {
+    num: i => Number(i.o.number) || 0, titulo: i => String(i.o.title || '').toLowerCase(), etapa: i => C.ETAPAS.indexOf(i.o.stage),
+    prox: i => i.n.texto, inicio: i => parseData(i.o.start) || 8.64e15, pct: i => i.pct, upd: i => String(i.o.updated || ''),
+  };
+  // Vigência: fim já passou ou acaba em até 7 dias (só para OS não encerradas).
+  function vigencia(o) {
+    const fim = parseData(o.end); if (!fim || C.ETAPAS_ENCERRADAS.includes(o.stage)) return null;
+    const dias = Math.round((fim - new Date(new Date().toDateString())) / 864e5);
+    if (dias < 0) return { cls: 'vencida', txt: 'Vigência encerrada em ' + fim.toLocaleDateString('pt-BR') };
+    if (dias <= 7) return { cls: 'acabando', txt: dias === 0 ? 'Vigência termina hoje' : 'Vigência termina em ' + dias + (dias === 1 ? ' dia' : ' dias') };
+    return null;
+  }
   function blocoImportando() {
     if (!importando) return '';
     return '<div class="importando" role="status"><b>Lendo o PDF da OS</b><span class="muted">' + esc(importando.msg) + '</span>' +
@@ -326,7 +375,7 @@
     document.title = 'Jornadas Akross';
     const os = data.os;
     const abertas = os.filter(o => !C.ETAPAS_ENCERRADAS.includes(o.stage));
-    const lista = os.filter(o => (!filtros.etapa || o.stage === filtros.etapa) && (!filtros.canal || (o.channels || []).includes(filtros.canal)))
+    const lista = os.filter(o => (!filtros.etapa || o.stage === filtros.etapa) && (!filtros.canal || (o.channels || []).includes(filtros.canal)) && (!filtros.andamento || !C.ETAPAS_ENCERRADAS.includes(o.stage)))
       .sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));
     const drop = '<div class="dropzone' + (os.length ? ' compacta' : '') + '" id="drop">' +
       (os.length
@@ -338,16 +387,30 @@
     if (os.length) {
       const itens = lista.map(o => ({ o, n: proximoPasso(o), pz: prazoInicio(o), pct: progresso(o).pct }));
       const porPrazo = (a, b) => (parseData(a.o.start) || 8.64e15) - (parseData(b.o.start) || 8.64e15) || String(b.o.updated || '').localeCompare(String(a.o.updated || ''));
-      const linha = ({ o, n, pz, pct }) => '<tr data-id="' + esc(o.id) + '" data-passo="' + n.passo + '" tabindex="0"><td class="num">' + esc(o.number || '—') + '</td><td><div class="tit-os">' + esc(o.title || 'Sem título') + '</div><div class="hint">' + esc(o.stage || '—') + ' · ' + (o.channels || []).join(', ') + '</div></td>' +
-        '<td class="prox">' + esc(n.texto) + '</td><td class="col-opc ' + pz.cls + '">' + esc(pz.txt) + '</td><td><span class="prog"><i><b style="width:' + pct + '%"></b></i>' + pct + '%</span></td></tr>';
+      const comparar = ordem.col ? (a, b) => { const x = CHAVE[ordem.col](a), y = CHAVE[ordem.col](b); return (x < y ? -1 : x > y ? 1 : 0) * ordem.dir || porPrazo(a, b); } : porPrazo;
+      const linha = ({ o, n, pz, pct }) => {
+        const vg = vigencia(o);
+        const href = '#/os/' + encodeURIComponent(o.id) + '/' + (n.passo || 'briefing');
+        return '<tr data-id="' + esc(o.id) + '" data-passo="' + n.passo + '"><td class="num"><a href="' + esc(href) + '" tabindex="-1">' + esc(o.number || '—') + '</a></td><td><div class="tit-os"><a href="' + esc(href) + '">' + esc(o.title || 'Sem título') + '</a></div><div class="hint">' + esc(o.stage || '—') + ' · ' + (o.channels || []).join(', ') + '</div>' +
+          (vg ? '<div class="vig ' + vg.cls + '">' + esc(vg.txt) + '</div>' : '') + '</td>' +
+          '<td class="prox">' + esc(n.texto) + '</td><td class="col-opc ' + pz.cls + '">' + esc(pz.txt) + '</td><td><span class="prog"><i><b style="width:' + pct + '%"></b></i>' + pct + '%</span></td><td class="col-opc quando">' + esc(o.updated ? dataHora(o.updated) : '—') + '</td></tr>';
+      };
+      const th = (col, rot, cls) => {
+        const ativa = ordem.col === col;
+        return '<th scope="col"' + (cls ? ' class="' + cls + '"' : '') + ' aria-sort="' + (ativa ? (ordem.dir > 0 ? 'ascending' : 'descending') : 'none') + '"><button type="button" class="ordena" data-ordem="' + col + '">' + rot + (ativa ? (ordem.dir > 0 ? ' ▲' : ' ▼') : '') + '</button></th>';
+      };
+      const cab = '<tr>' + th('num', 'Hike') + '<th scope="col"><button type="button" class="ordena" data-ordem="titulo">OS' + (ordem.col === 'titulo' ? (ordem.dir > 0 ? ' ▲' : ' ▼') : '') + '</button> <button type="button" class="ordena sub" data-ordem="etapa">etapa' + (ordem.col === 'etapa' ? (ordem.dir > 0 ? ' ▲' : ' ▼') : '') + '</button></th>' +
+        th('prox', 'Próximo passo') + th('inicio', 'Início', 'col-opc') + th('pct', 'Progresso') + th('upd', 'Atualizada', 'col-opc') + '</tr>';
       const tabela = (titulo, desc, xs) => xs.length ? '<section class="fila">' + (titulo ? '<h2>' + titulo + ' <span class="pill">' + xs.length + '</span></h2><p class="hint">' + desc + '</p>' : '') +
-        '<table class="lista"><thead><tr><th>Hike</th><th>OS</th><th>Próximo passo</th><th class="col-opc">Início</th><th>Progresso</th></tr></thead><tbody>' + xs.sort(porPrazo).map(linha).join('') + '</tbody></table></section>' : '';
+        '<table class="lista"><thead>' + cab + '</thead><tbody>' + xs.sort(comparar).map(linha).join('') + '</tbody></table></section>' : '';
       const agir = itens.filter(i => i.n.grupo === 'agir'), aguardar = itens.filter(i => i.n.grupo === 'aguardar'), fim = itens.filter(i => i.n.grupo === 'encerrada');
       corpo = '<div class="filtros"><select id="fEtapa" aria-label="Filtrar por etapa"><option value="">Todas as etapas</option>' + C.ETAPAS.map(e => '<option' + (filtros.etapa === e ? ' selected' : '') + '>' + esc(e) + '</option>').join('') + '</select>' +
-        '<select id="fCanal" aria-label="Filtrar por canal"><option value="">Todos os canais</option>' + C.CANAIS.map(c => '<option' + (filtros.canal === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
+        '<select id="fCanal" aria-label="Filtrar por canal"><option value="">Todos os canais</option>' + C.CANAIS.map(c => '<option' + (filtros.canal === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>' +
+        '<label class="chk-inline"><input type="checkbox" id="fAndamento"' + (filtros.andamento ? ' checked' : '') + '> Só em andamento</label>' +
+        (ordem.col ? '<button type="button" class="btn btn-quiet btn-sm" id="fOrdemPadrao">Ordenar por início</button>' : '') + '</div>' +
         (itens.length ? tabela('Agir agora', 'O próximo passo depende de você. Início mais próximo primeiro.', agir) +
           tabela('Aguardando outra área', 'Aprovação, segmento do DBM ou peças do negócio.', aguardar) +
-          (fim.length ? '<details class="fila-fim"><summary>Encerradas <span class="pill">' + fim.length + '</span></summary>' + tabela('', '', fim) + '</details>' : '')
+          (fim.length && !filtros.andamento ? '<details class="fila-fim"><summary>Encerradas <span class="pill">' + fim.length + '</span></summary>' + tabela('', '', fim) + '</details>' : '')
           : '<p class="muted">Nenhuma OS com esses filtros.</p>');
     }
     const nAgir = os.filter(o => proximoPasso(o).grupo === 'agir').length;
@@ -356,10 +419,17 @@
     ligarDrop($('#drop'));
     $('#fEtapa')?.addEventListener('change', e => { filtros.etapa = e.target.value; renderHome(); });
     $('#fCanal')?.addEventListener('change', e => { filtros.canal = e.target.value; renderHome(); });
+    $('#fAndamento')?.addEventListener('change', e => { filtros.andamento = e.target.checked; renderHome(); });
+    $('#fOrdemPadrao')?.addEventListener('click', () => { ordem.col = ''; renderHome(); });
+    $$('[data-ordem]').forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      const col = b.dataset.ordem; ordem.dir = ordem.col === col ? -ordem.dir : (col === 'pct' || col === 'upd' ? -1 : 1); ordem.col = col;
+      renderHome(); $('[data-ordem="' + col + '"]')?.focus();
+    }));
     $$('.lista tbody tr').forEach(tr => {
       const abrir = () => ir('#/os/' + encodeURIComponent(tr.dataset.id) + '/' + (tr.dataset.passo || 'briefing'));
-      tr.addEventListener('click', abrir);
-      tr.addEventListener('keydown', e => { if (e.key === 'Enter') abrir(); });
+      // A linha inteira continua clicável; o teclado usa o link do título (um só ponto de foco por linha).
+      tr.addEventListener('click', e => { if (!e.target.closest('a, button, input, select')) abrir(); });
     });
   }
   function ligarDrop(el) {
@@ -372,7 +442,7 @@
   // ------------------------------------------------------------------ a OS
   function renderOS(o) {
     document.title = (o.number ? o.number + ' · ' : '') + 'Jornadas Akross';
-    if (!$('#osHead') || $('#osHead').dataset.os !== o.id) $('#main').innerHTML = '<header class="os-head" id="osHead"></header><div class="page" id="osPage"></div>';
+    if (!$('#osHead') || $('#osHead').dataset.os !== o.id) $('#main').innerHTML = '<header class="os-head" id="osHead"></header><div class="page" id="osPage" role="tabpanel"></div>';
     renderHead(o);
     renderPasso(o);
   }
@@ -398,12 +468,13 @@
       head.innerHTML = '<div class="os-head-inner">' +
         '<div class="os-title-row"><div><h1 class="os-title" id="hTitulo"></h1>' +
         '<div class="os-meta"><label>Etapa <select id="hEtapa">' + C.ETAPAS.map(e => '<option>' + esc(e) + '</option>').join('') + '</select></label><span id="hCanais"></span><span class="muted" id="hPct"></span></div></div>' +
-        '<div class="os-actions"><button class="btn btn-quiet btn-sm" data-acao="reimportar" title="Ler de novo o PDF da OS (os campos lidos substituem os atuais)">Reimportar PDF</button><button class="btn btn-quiet btn-sm btn-danger" data-acao="excluir">Excluir</button></div></div>' +
+        '<div class="os-actions"><button class="btn btn-quiet btn-sm" data-acao="resumo" title="Resumo da OS para copiar (Markdown) ou imprimir em PDF">Exportar resumo</button><button class="btn btn-quiet btn-sm" data-acao="reimportar" title="Ler de novo o PDF da OS e escolher quais campos atualizar">Reimportar PDF</button><button class="btn btn-quiet btn-sm btn-danger" data-acao="excluir">Excluir</button></div></div>' +
         '<div id="hRegua"></div>' +
-        '<nav class="steps" role="tablist">' + PASSOS.map(([id, nome], i) =>
-          '<button class="step" role="tab" data-passo="' + id + '">' + (id === 'historico' ? '' : '<span class="n" data-num="' + (i + 1) + '"></span>') + '<span>' + nome + '</span><span class="cnt"></span></button>').join('') + '</nav></div>';
+        '<div class="steps" role="tablist" aria-label="Passos da OS">' + PASSOS.map(([id, nome], i) =>
+          '<button class="step" role="tab" id="aba_' + id + '" aria-controls="osPage" tabindex="-1" data-passo="' + id + '">' + (id === 'historico' ? '' : '<span class="n" data-num="' + (i + 1) + '"></span>') + '<span>' + nome + '</span><span class="cnt"></span></button>').join('') + '</div></div>';
       $('#hEtapa').addEventListener('change', e => { const x = osAtual(); if (!x) return; x.stage = e.target.value; log(x, 'Etapa', x.stage); salvar(); renderSidebar(); });
       $$('#osHead [data-passo]').forEach(b => b.addEventListener('click', () => ir('#/os/' + encodeURIComponent(head.dataset.os) + '/' + b.dataset.passo)));
+      ligarAbas($('#osHead .steps'), (b) => { focoNaAba = true; ir('#/os/' + encodeURIComponent(head.dataset.os) + '/' + b.dataset.passo); });
     }
     const p = progresso(o), d = diagnostico(o);
     const cs = o.channels || [];
@@ -428,7 +499,7 @@
       const espera = !e.ok && guiaEtapa(o).espera.includes(b.dataset.passo);
       if (espera) e.cnt = 'aguarda etapa';
       b.classList.toggle('ok', !!e.ok); b.classList.toggle('alerta', !!e.alerta && !espera); b.classList.toggle('espera', espera);
-      b.setAttribute('aria-selected', String(rota.passo === b.dataset.passo));
+      b.setAttribute('aria-selected', String(rota.passo === b.dataset.passo)); b.tabIndex = rota.passo === b.dataset.passo ? 0 : -1;
       const n = b.querySelector('.n'); if (n) n.textContent = e.ok ? '✓' : n.dataset.num;
       b.querySelector('.cnt').textContent = e.cnt || '';
     });
@@ -438,7 +509,8 @@
   function renderPasso(o) {
     const fn = { briefing: pBriefing, nomes: pNomes, queries: pQueries, copy: pCopy, checklist: pChecklist, ativacao: pAtivacao, historico: pHistorico }[rota.passo] || pBriefing;
     $('#osPage').innerHTML = (importando && rota.view === 'os' ? blocoImportando() : '') + htmlGuiaEtapa(o, rota.passo);
-    const div = document.createElement('div'); $('#osPage').appendChild(div); fn(o, div);
+    $('#osPage').setAttribute('aria-labelledby', 'aba_' + rota.passo);
+    const div = document.createElement('div'); div.className = 'passo-conteudo'; $('#osPage').appendChild(div); fn(o, div);
   }
 
   function htmlGuiaEtapa(o, passo) {
@@ -463,21 +535,57 @@
   }
 
   // ------------------------------------------------------- passo: briefing
+  // Para onde cada pendência leva: um campo do briefing ou outro passo da OS.
+  const ALVOS_DIAG = [
+    [/^Número do Hike não/, 'number'], [/^Título do caso/, 'title'], [/^Nenhum canal marcado/, 'canais'],
+    [/^Data de início/, 'start'], [/^Data de fim/, 'end'], [/^Taxonomia não informada|taxonomias, uma por canal|data da taxonomia|número do Hike na taxonomia/, 'taxonomy'],
+    [/^Centro de custo não|centro de custo da taxonomia/, 'cost'], [/^Grupo de controle/, 'controlGroup'], [/^Critérios de sucesso/, 'measurement'],
+    [/^Tipo de comunicação/, 'communicationChoice'], [/^Arquitetura Martech/, 'architecture'], [/^E-mail da estratégia/, 'strategyEmail'],
+    [/^Colunas adicionais/, 'extraColumns'], [/^O link da comunicação/, 'communicationLink'], [/horário 21:00/, 'start'],
+    [/^O PDF cortou/, 'description'], [/^Instrução em Comunicações/, 'passo:queries'],
+    [/^Copy de |^A copy de /, 'passo:copy'],
+    [/^Segmento ainda não|^O DBM não listou|^Campos marcados que não existem|^RCS: a flag|^Push: o opt-in|^E-mail: a coluna/, 'passo:queries'],
+  ];
+  const alvoDoDiagnostico = (t) => (ALVOS_DIAG.find(([re]) => re.test(t)) || [])[1] || '';
+  const NOME_PASSO = Object.fromEntries(PASSOS);
+  function irParaAlvo(o, alvo) {
+    if (alvo.startsWith('passo:')) { ir('#/os/' + encodeURIComponent(o.id) + '/' + alvo.slice(6)); return; }
+    const alvoEl = alvo === 'canais' ? $('.canal-tabs .canal-tab') : $('#f_' + alvo);
+    if (!alvoEl) { toast('Campo não encontrado nesta tela.'); return; }
+    const det = alvoEl.closest('details'); if (det) det.open = true;
+    alvoEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    alvoEl.focus({ preventScroll: true });
+  }
   function htmlDiag(o) {
     const d = diagnostico(o);
     const linhas = [].concat(d.bloq.map(t => ['bloq', 'Bloqueante', t]), d.aten.map(t => ['aten', 'Atenção', t]), d.info.map(t => ['info', 'Info', t]));
-    const lista = linhas.length ? '<div class="diag">' + linhas.map(([k, r, t]) => '<div class="diag-row"><span class="sev ' + k + '">' + r + '</span><span>' + esc(t) + '</span></div>').join('') + '</div>'
+    const botao = (t) => {
+      const a = alvoDoDiagnostico(t); if (!a) return '';
+      return '<button type="button" class="btn btn-quiet btn-sm diag-ir" data-ir="' + esc(a) + '">' + (a.startsWith('passo:') ? 'Abrir ' + esc(NOME_PASSO[a.slice(6)]) : 'Ir ao campo') + '</button>';
+    };
+    const lista = linhas.length ? '<div class="diag">' + linhas.map(([k, r, t]) => '<div class="diag-row"><span class="sev ' + k + '">' + r + '</span><span>' + esc(t) + '</span>' + botao(t) + '</div>').join('') + '</div>'
       : '<p class="diag-ok">' + ICONE_OK + ' Nenhuma pendência automática. Confira o PDF original antes de seguir.</p>';
     const rev = o.revisado
       ? '<div class="revisao ok"><span>Briefing revisado em ' + dataHora(o.revisado) + '.</span><button class="btn btn-sm btn-quiet" data-acao="desrevisar">Desfazer</button></div>'
       : '<div class="revisao"><span>Conferiu os campos com o PDF e tratou os bloqueantes?</span><button class="btn btn-sm btn-primary" data-acao="revisar">Marcar briefing como revisado</button></div>';
     return lista + rev;
   }
+  // Pares rótulo | valor do PDF que nenhum campo do app usou: ficam visíveis para a pessoa conferir.
+  function htmlNaoReconhecidos(o) {
+    const xs = o.naoReconhecidos || [];
+    if (!xs.length) return '';
+    return '<details class="grupo"><summary>Campos do PDF não reconhecidos <span class="hint">' + xs.length + '</span></summary>' +
+      '<p class="hint" style="margin:8px 0">O app não usa estes campos. Confira se algum traz informação da jornada (regra, filtro, copy) e copie para o campo certo.</p>' +
+      '<div class="diff-tabela"><table><thead><tr><th scope="col">Rótulo no PDF</th><th scope="col">Valor</th><th scope="col">Página</th></tr></thead><tbody>' +
+      xs.map(x => '<tr><th scope="row">' + esc(x.rotulo) + '</th><td>' + esc(x.valor) + (x.confianca != null && x.confianca < 70 ? ' <span class="tag tag-falta">OCR ' + esc(x.confianca) + '%</span>' : '') + '</td><td>' + esc(x.pagina) + '</td></tr>').join('') +
+      '</tbody></table></div><button type="button" class="btn btn-quiet btn-sm" id="copiarNaoRec" style="margin-top:8px">Copiar lista</button></details>';
+  }
   function pBriefing(o, el) {
     const campo = ([k, rot, op]) => {
       op = op || {};
       const v = o[k] ?? '';
-      const fonte = o.sources?.[k] ? ' <span class="fonte" title="' + esc(o.sources[k].snippet || '') + '">p.' + esc(o.sources[k].page) + '</span>' : '';
+      const fonte = o.sources?.[k] ? ' <span class="fonte" title="' + esc(o.sources[k].snippet || '') + '">p.' + esc(o.sources[k].page) + '</span>' +
+        (o.sources[k].conferir && !o.editados?.[k] ? ' <span class="tag tag-falta" title="O OCR leu este campo com confiança ' + esc(o.sources[k].confianca) + '%. Confira com o PDF.">conferir · OCR ' + esc(o.sources[k].confianca) + '%</span>' : '') : '';
       const cls = (op.mono ? 'mono ' : '') + (tem(v) ? '' : 'vazio-campo');
       const input = op.texto ? '<textarea id="f_' + k + '" data-f="' + k + '" class="' + cls + '" rows="3">' + esc(v) + '</textarea>'
         : '<input id="f_' + k + '" data-f="' + k + '" class="' + cls + '" value="' + esc(v) + '"' + (op.mono ? ' spellcheck="false"' : '') + '>';
@@ -488,9 +596,10 @@
       '<section class="sec"><div class="sec-head"><div><h2>Diagnóstico da OS</h2><p>O que falta ou diverge no briefing, por gravidade.</p></div></div><div id="diag">' + htmlDiag(o) + '</div><div id="retorno"></div></section>' +
       '<section class="sec"><details class="modelo" id="modelo"><summary>Usar outra OS como modelo</summary><div id="modeloCorpo"></div></details></section>' +
       '<section class="sec"><div class="sec-head"><div><h2>Canais</h2><p>Definem as atividades, os campos da query e as regras de copy.</p></div></div>' +
-      '<div class="canal-tabs" role="group" aria-label="Canais da OS">' + C.CANAIS.map(c => '<button class="canal-tab" aria-pressed="' + (o.channels || []).includes(c) + '" aria-selected="' + (o.channels || []).includes(c) + '" data-canal="' + c + '">' + esc(c) + '</button>').join('') + '</div></section>' +
+      '<div class="canal-tabs" role="group" aria-label="Canais da OS">' + C.CANAIS.map(c => '<button class="canal-tab" aria-pressed="' + (o.channels || []).includes(c) + '" data-canal="' + c + '">' + esc(c) + '</button>').join('') + '</div></section>' +
       C.GRUPOS_BRIEFING.map(g => '<details class="grupo"' + (abertos.includes(g.titulo) ? ' open' : '') + '><summary>' + esc(g.titulo) +
         ' <span class="hint">' + g.campos.filter(([k]) => tem(o[k])).length + ' de ' + g.campos.length + ' preenchidos</span></summary><div class="grid">' + g.campos.map(campo).join('') + '</div></details>').join('') +
+      htmlNaoReconhecidos(o) +
       ((o.comments || []).length ? '<details class="grupo" open><summary>Comentários do Hike <span class="hint">' + o.comments.length + '</span></summary><div style="margin-top:8px">' +
         o.comments.map(c => '<div class="coment"><header>' + esc(c.author) + ' · ' + esc(c.date) + '</header><p>' + esc(c.text) + '</p></div>').join('') + '</div></details>' : '');
 
@@ -506,16 +615,17 @@
     pintarRetorno();
     ligarItensDinamico(o, boxRet, () => itensRet, () => { pintarRetorno(); atualizarCabecalho(o); });
     pintarModelo(o, el);
+    $('#copiarNaoRec', el)?.addEventListener('click', async () => { await copiarTexto(o.naoReconhecidos.map(x => x.rotulo + ': ' + x.valor + ' (p.' + x.pagina + ')').join('\n')); toast('Lista copiada.'); });
     const reDiag = () => { $('#diag').innerHTML = htmlDiag(o); pintarRetorno(); atualizarCabecalho(o); };
     $$('[data-f]', el).forEach(inp => {
-      inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar(); });
+      inp.addEventListener('input', () => { o[inp.dataset.f] = inp.value; (o.editados = o.editados || {})[inp.dataset.f] = true; inp.classList.toggle('vazio-campo', !tem(inp.value)); o.updated = agora(); salvar({ digitando: true }); });
       inp.addEventListener('change', () => { log(o, 'Campo editado', inp.dataset.f); salvar(); reDiag(); });
     });
     $$('[data-canal]', el).forEach(b => b.addEventListener('click', () => {
       const c = b.dataset.canal; const on = !(o.channels || []).includes(c);
       o.channels = on ? C.CANAIS.filter(x => x === c || o.channels.includes(x)) : o.channels.filter(x => x !== c);
       log(o, 'Canais', o.channels.join(', ') || 'nenhum'); salvar();
-      b.setAttribute('aria-selected', on); b.setAttribute('aria-pressed', on);
+      b.setAttribute('aria-pressed', on);
       reDiag();
     }));
   }
@@ -585,13 +695,15 @@
     };
     ligarItensDinamico(o, lista, () => itens, () => { desenhar(); atualizarCabecalho(o); });
     desenhar();
-    $('#baseTax', el).addEventListener('input', e => { o.taxonomy = e.target.value.trim(); o.updated = agora(); salvar(); desenhar(); renderHead(o); });
+    $('#baseTax', el).addEventListener('input', e => { o.taxonomy = e.target.value.trim(); o.updated = agora(); salvar({ digitando: true }); desenhar(); renderHead(o); });
     $('#baseTax', el).addEventListener('change', () => { log(o, 'Taxonomia', o.taxonomy); salvar(); renderSidebar(); });
   }
 
   // Versão do ligarItens que consulta a lista atual a cada evento (a lista muda quando a taxonomia muda).
   function ligarItensDinamico(o, raiz, obterItens, aoMudar) {
     const achar = (id) => obterItens().find(i => i.id === id);
+    const aoMudarOriginal = aoMudar;
+    aoMudar = () => comFoco(aoMudarOriginal);
     raiz.addEventListener('click', async e => {
       const b = e.target.closest('[data-copiar],[data-alternar]'); if (!b || !raiz.contains(b)) return;
       const it = achar(b.dataset.copiar || b.dataset.alternar); if (!it) return;
@@ -641,7 +753,7 @@
     };
     let tc;
     $('#segCampos', el).addEventListener('input', e => {
-      seg.camposColados = e.target.value; seg.camposReais = G.lerCamposColados(e.target.value); salvar();
+      seg.camposColados = e.target.value; seg.camposReais = G.lerCamposColados(e.target.value); salvar({ digitando: true });
       clearTimeout(tc); tc = setTimeout(() => { conferencia(); desenhar(); atualizarCabecalho(o); }, 250);
     });
     $('#segCampos', el).addEventListener('change', () => { log(o, 'Campos do segmento conferidos', (seg.camposReais || []).length + ' campos'); salvar(); });
@@ -659,8 +771,9 @@
       const nMarc = campos.filter(c => c.marcado).length;
       dep.innerHTML =
         '<section class="sec"><div class="sec-head"><div><h2>Volume e quarentena</h2></div></div><div class="grid">' +
-        '<div class="f"><label for="qTop">Limite TOP por execução</label><input id="qTop" inputmode="numeric" value="' + esc(o.query.top || '') + '" placeholder="vazio = base inteira"><span class="hint">' + esc(sug.motivo) + '</span></div>' +
-        '<div class="f"><label for="qQuar">Quarentena em dias</label><input id="qQuar" type="number" min="0" max="90" value="' + esc(o.query.quarentena) + '"><span class="hint">Padrão do processo: 7 dias sem reimpacto.</span></div></div></section>' +
+        '<div class="f"><label for="qTop">Limite TOP por execução</label><input id="qTop" inputmode="numeric" value="' + esc(topEfetivo(o)) + '" placeholder="vazio = base inteira"><span class="hint">' + esc(sug.motivo) + '</span></div>' +
+        '<div class="f"><label class="chk-inline"><input type="checkbox" id="qAleatorio"' + (o.query.aleatorio ? ' checked' : '') + (tem(topEfetivo(o)) ? '' : ' disabled') + '> Amostra aleatória (ORDER BY NEWID())</label><span class="hint">Desligada por padrão. Sem ela, o TOP pega as primeiras linhas que o SQL devolver, sem ordem garantida. Só vale com TOP.</span></div>' +
+        '<div class="f"><label for="qQuar">Quarentena em dias</label><input id="qQuar" type="number" min="0" max="90" value="' + esc(quarentenaEfetiva(o)) + '"><span class="hint">Padrão do processo: 7 dias sem reimpacto.</span></div></div></section>' +
         '<section class="sec"><div class="sec-head"><div><h2>Campos da DE de disparo</h2><p>Os padrões do manual para os canais desta OS já vêm marcados. O que estiver marcado entra na query.</p></div><span class="pill">' + nMarc + ' campos</span></div>' +
         '<div class="campos">' + secoes.map(s => '<div class="campos-sec"><h4>' + esc(s) + '</h4><div class="campo-opts">' + campos.filter(c => c.secao === s).map(c => {
           const trav = c.grupo === 'obrigatorio';
@@ -684,6 +797,7 @@
       ligarItensDinamico(o, lst, () => itensQ, () => { desenhar(); atualizarCabecalho(o); });
 
       $('#qTop', dep).addEventListener('change', e => { o.query.top = e.target.value.replace(/\D/g, ''); o.query.topManual = true; salvar(); desenhar(); atualizarCabecalho(o); });
+      $('#qAleatorio', dep)?.addEventListener('change', e => { o.query.aleatorio = e.target.checked; log(o, 'Amostra aleatória', e.target.checked ? 'ligada' : 'desligada'); salvar(); desenhar(); atualizarCabecalho(o); });
       $('#qQuar', dep).addEventListener('change', e => { o.query.quarentena = Math.max(0, Number(e.target.value) || 0); salvar(); desenhar(); atualizarCabecalho(o); });
       $$('[data-campo-q]', dep).forEach(cb => cb.addEventListener('change', () => {
         o.query.campos = o.query.campos || {}; o.query.campos[cb.dataset.campoQ] = cb.checked; salvar(); desenhar(); atualizarCabecalho(o);
@@ -702,7 +816,7 @@
     let t;
     $('#segEntry', el).addEventListener('input', e => {
       seg.entry = G.limparEntrada(e.target.value) ? e.target.value.trim() : '';
-      delete seg.sourceComment; salvar(); fonte();
+      delete seg.sourceComment; salvar({ digitando: true }); fonte();
       clearTimeout(t); t = setTimeout(() => { desenhar(); atualizarCabecalho(o); }, 250);
     });
     $('#segEntry', el).addEventListener('change', () => { log(o, 'Segmentação de origem', seg.entry || 'removida'); salvar(); });
@@ -714,6 +828,7 @@
     if (!cs.length) { el.innerHTML = '<section class="sec"><p class="muted">Marque os canais da OS no passo Briefing.</p></section>'; return; }
     let canal = canalCopyAtivo[o.id] && cs.includes(canalCopyAtivo[o.id]) ? canalCopyAtivo[o.id] : cs[0];
     const estadoCanal = (c) => copyVazia(o, c) ? 'vazio' : (problemasCopy(o, c).some(r => r[0] === 'erro') ? 'erro' : '');
+    const TEXTO_ESTADO = { vazio: 'sem texto: ', erro: 'com erro: ', '': 'ok: ' };
     const desenhar = () => {
       const regra = C.COPY[canal]; const v = o.copies[canal] = o.copies[canal] || {};
       const tipo = tipoDe(o, canal), opcoes = C.TIPOS_CANAL[canal] || [];
@@ -721,14 +836,16 @@
       const guia = C.GUIA[chave] || [];
       const trechos = C.TRECHOS[chave] || [];
       const sintaxe = canal === 'WibPush' ? 'O WibPush não aceita variáveis.' : (tipo === 'custom' ? 'Variáveis: <<Campo>> com o nome exato da coluna (diferencia maiúsculas).' : 'Variáveis: %%Campo%% com o nome exato da coluna.');
-      el.innerHTML = '<section class="sec"><div class="canal-tabs" role="tablist" aria-label="Canais">' + cs.map(c => '<button class="canal-tab" role="tab" aria-selected="' + (c === canal) + '" data-ccanal="' + c + '"><span class="dot ' + estadoCanal(c) + '"></span>' + esc(c) + ' <span class="hint" style="color:inherit;opacity:.75">' + (tipoDe(o, c) === 'custom' ? 'custom' : 'nativo') + '</span></button>').join('') + '</div>' +
+      el.innerHTML = '<section class="sec"><div class="canal-tabs" role="tablist" aria-label="Canais">' + cs.map(c => '<button class="canal-tab" role="tab" id="abaCanal_' + esc(c) + '" aria-controls="painelCanal" aria-selected="' + (c === canal) + '" tabindex="' + (c === canal ? 0 : -1) + '" data-ccanal="' + c + '"><span class="dot ' + estadoCanal(c) + '" aria-hidden="true"></span><span class="sr-only dot-txt">' + TEXTO_ESTADO[estadoCanal(c)] + '</span>' + esc(c) + ' <span class="hint" style="color:inherit;opacity:.75">' + (tipoDe(o, c) === 'custom' ? 'custom' : 'nativo') + '</span></button>').join('') + '</div>' +
         (opcoes.length > 1 ? '<div class="tipo-sel" role="radiogroup" aria-label="Tipo de atividade">' + opcoes.map(t => '<label><input type="radio" name="tipo" value="' + t + '"' + (t === tipo ? ' checked' : '') + '> ' + (t === 'custom' ? 'Custom Activity' : 'Atividade nativa') + '</label>').join('') + '</div>' : '') +
         '</section>' +
-        '<section class="sec"><div class="sec-head"><div><h2>Copy de ' + esc(canal) + '</h2><p>' + esc(sintaxe) + '</p></div></div>' +
+        '<section class="sec" id="painelCanal" role="tabpanel" aria-labelledby="abaCanal_' + esc(canal) + '"><div class="sec-head"><div><h2>Copy de ' + esc(canal) + '</h2><p>' + esc(sintaxe) + '</p></div></div>' +
         '<div class="copy-layout"><div class="grid" style="grid-template-columns:1fr">' + regra.partes.map(([k, rot, op]) =>
           '<div class="f"><div class="lab"><label for="c_' + k + '">' + esc(rot) + '</label><span class="contador" id="cnt_' + k + '"></span></div>' +
           ((op.linhas || 1) > 1 ? '<textarea id="c_' + k + '" data-c="' + k + '" rows="' + op.linhas + '"' + (op.mono ? ' class="mono"' : '') + '>' + esc(v[k] || '') + '</textarea>' : '<input id="c_' + k + '" data-c="' + k + '" value="' + esc(v[k] || '') + '"' + (op.mono ? ' class="mono"' : '') + '>') + '</div>').join('') +
-        '</div><aside class="regras">' + htmlOrigemCopy(o, canal) + '<h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p><div class="notes" id="cRes"></div></aside></div></section>' +
+        '</div><aside class="regras">' + htmlOrigemCopy(o, canal) + '<h3>Regras de ' + esc(canal) + '</h3><p>' + esc(regra.dica) + '</p>' +
+        (canal === 'SMS' ? '<div class="note aviso">' + esc(C.AVISO_SHORTCODE) + '</div><div class="f f-mini"><label for="cTamVar">Tamanho estimado por variável</label><input id="cTamVar" type="number" min="0" max="200" value="' + esc(R.tamanhoVariavel(o)) + '"><span class="hint">Usado para estimar o tamanho real e o número de mensagens (padrão ' + C.SMS_TAMANHO_VARIAVEL + ').</span></div>' : '') +
+        '<div class="notes" id="cRes"></div></aside></div></section>' +
         (guia.length ? '<section class="sec"><div class="sec-head"><div><h2>Como configurar ' + (tipo === 'custom' ? 'a Custom de ' : 'o ') + esc(canal) + (tipo === 'custom' ? '' : ' nativo') + '</h2><p>Da Colinha MKT Cloud, do manual e dos vídeos de treinamento.</p></div></div><ol class="guia">' + guia.map(g => '<li>' + esc(g) + '</li>').join('') + '</ol></section>' : '') +
         (trechos.length ? '<section class="sec"><div class="sec-head"><div><h2>Trechos para colar no HTML</h2><p>Copie e cole no código do e-mail: a etapa fica marcada.</p></div></div><div class="copy-list" id="trechos"></div></section>' : '') +
         (chave === 'E-mail/nativo' ? '<section class="sec"><div class="sec-head"><div><h2>Einstein</h2></div></div><dl class="einstein">' + C.EINSTEIN.map(([t, d]) => '<dt>' + esc(t) + '</dt><dd>' + esc(d) + '</dd>').join('') + '</dl></section>' : '');
@@ -736,12 +853,17 @@
         regra.partes.forEach(([k, , op]) => {
           const n = (v[k] || '').length, c = $('#cnt_' + k, el);
           const w = op.palavras ? ((v[k] || '').trim() ? v[k].trim().split(/\s+/).length : 0) : null;
-          c.textContent = n + (op.max ? ' / ' + op.max : '') + ' caracteres' + (w != null ? ' · ' + w + ' palavras' : '');
+          let extra = '';
+          if (canal === 'SMS' && k === 'texto' && n) {
+            const sm = R.smsSegmentos(v[k], R.tamanhoVariavel(o));
+            extra = (sm.variaveis ? ' · com variáveis (estimado): ' + sm.estimado : '') + ' · ' + sm.codificacao + ' · ' + sm.mensagens + (sm.mensagens === 1 ? ' mensagem' : ' mensagens');
+          }
+          c.textContent = n + (op.max ? ' / ' + op.max : '') + ' caracteres' + (w != null ? ' · ' + w + ' palavras' : '') + extra;
           c.className = 'contador' + (op.max && n > op.max ? ' erro' : (op.alerta && n > op.alerta ? ' alerta' : ''));
         });
         const r = problemasCopy(o, canal);
         $('#cRes', el).innerHTML = copyVazia(o, canal) ? '<div class="note">Sem texto ainda.</div>' : (r.length ? r.map(([t, m]) => '<div class="note ' + t + '">' + esc(m) + '</div>').join('') : '<div class="note" style="border-left-color:var(--done)">Dentro das regras do canal.</div>');
-        $$('[data-ccanal]', el).forEach(b => { b.querySelector('.dot').className = 'dot ' + estadoCanal(b.dataset.ccanal); });
+        $$('[data-ccanal]', el).forEach(b => { const e = estadoCanal(b.dataset.ccanal); b.querySelector('.dot').className = 'dot ' + e; b.querySelector('.dot-txt').textContent = TEXTO_ESTADO[e]; });
       };
       atualizar();
       if (trechos.length) {
@@ -751,7 +873,7 @@
         ligarItensDinamico(o, box, () => trechos, pintar);
       }
       $$('[data-c]', el).forEach(i => {
-        i.addEventListener('input', () => { v[i.dataset.c] = i.value; o.updated = agora(); salvar(); atualizar(); });
+        i.addEventListener('input', () => { v[i.dataset.c] = i.value; o.updated = agora(); salvar({ digitando: true }); atualizar(); });
         i.addEventListener('change', () => { log(o, 'Copy editada', canal); salvar(); renderHead(o); });
       });
       $$('[data-usar]', el).forEach(bt => bt.addEventListener('click', () => {
@@ -760,8 +882,11 @@
         o.copyOrigem = o.copyOrigem || {}; o.copyOrigem[canal] = { fonte: 'descricao', escolhida: true, cortado: (o.cortados || []).includes('description') };
         log(o, 'Copy escolhida da descrição', canal); salvar(); desenhar(); renderHead(o);
       }));
+      $('#cTamVar', el)?.addEventListener('input', e => { o.tamVariavel = e.target.value === '' ? '' : Math.max(0, Number(e.target.value) || 0); salvar({ digitando: true }); atualizar(); });
       $$('input[name="tipo"]', el).forEach(r => r.addEventListener('change', () => { o.tipos[canal] = r.value; log(o, 'Tipo de atividade', canal + ': ' + r.value); salvar(); desenhar(); renderHead(o); }));
-      $$('[data-ccanal]', el).forEach(b => b.addEventListener('click', () => { canal = canalCopyAtivo[o.id] = b.dataset.ccanal; desenhar(); }));
+      const trocar = (b) => { canal = canalCopyAtivo[o.id] = b.dataset.ccanal; desenhar(); $('[data-ccanal="' + CSS.escape(canal) + '"]', el)?.focus(); };
+      $$('[data-ccanal]', el).forEach(b => b.addEventListener('click', () => trocar(b)));
+      ligarAbas($('.canal-tabs[role="tablist"]', el), trocar);
     };
     desenhar();
   }
@@ -782,20 +907,21 @@
 
   // ------------------------------------------------------ passo: checklist
   function pChecklist(o, el) {
-    const desenhar = () => {
+    const desenhar = () => comFoco(desenharSemFoco);
+    const desenharSemFoco = () => {
       const secs = itensChecklist(o);
       el.innerHTML = '<section class="sec"><div class="sec-head"><div><h2>Checklist de construção e ativação</h2><p>Baseado no manual, no checklist de ativação do SMIT e no vídeo "Antes de ativar a jornada".</p></div></div>' +
         secs.map(s => { const f = s.itens.filter(i => o.checks[i.id]?.done).length; return '<div class="chk-sec"><h3>' + esc(s.titulo) + '<span class="pill' + (f === s.itens.length ? ' ok' : '') + '">' + f + '/' + s.itens.length + '</span></h3><div class="chk-list">' +
           s.itens.map(i => { const v = o.checks[i.id] || {}; return '<div class="chk-item' + (v.done ? ' feito' : '') + '"><input type="checkbox" id="k_' + i.id + '" data-k="' + i.id + '"' + (v.done ? ' checked' : '') + '>' +
             '<label for="k_' + i.id + '"><span class="txt">' + (i.canal ? '<span class="canal-pre">' + esc(i.canal) + ':</span> ' : '') + esc(i.texto) + '</span>' + (v.done && v.at ? '<br><span class="quando">feito em ' + dataHora(v.at) + '</span>' : '') + '</label>' +
             '<button class="btn btn-quiet btn-sm nota-btn" data-nota="' + i.id + '">' + (v.note ? 'Nota' : 'Anotar') + '</button>' +
-            (v.note || v._abrir ? '<textarea data-n="' + i.id + '" placeholder="Observação, link de evidência, quem aprovou…">' + esc(v.note || '') + '</textarea>' : '') + '</div>'; }).join('') + '</div></div>'; }).join('') + '</section>';
+            (v.note || notasAbertas.has(i.id) ? '<textarea data-n="' + i.id + '" placeholder="Observação, link de evidência, quem aprovou…">' + esc(v.note || '') + '</textarea>' : '') + '</div>'; }).join('') + '</div></div>'; }).join('') + '</section>';
       $$('[data-k]', el).forEach(cb => cb.addEventListener('change', () => {
         const v = o.checks[cb.dataset.k] = o.checks[cb.dataset.k] || {}; v.done = cb.checked; v.at = cb.checked ? agora() : null;
         log(o, 'Checklist', (cb.checked ? 'Concluído: ' : 'Reaberto: ') + cb.closest('.chk-item').querySelector('.txt').textContent.slice(0, 80)); salvar(); desenhar(); atualizarCabecalho(o);
       }));
-      $$('[data-nota]', el).forEach(b => b.addEventListener('click', () => { const v = o.checks[b.dataset.nota] = o.checks[b.dataset.nota] || {}; v._abrir = true; desenhar(); $('[data-n="' + b.dataset.nota + '"]', el)?.focus(); }));
-      $$('[data-n]', el).forEach(t => t.addEventListener('change', () => { const v = o.checks[t.dataset.n] = o.checks[t.dataset.n] || {}; v.note = t.value; delete v._abrir; salvar(); }));
+      $$('[data-nota]', el).forEach(b => b.addEventListener('click', () => { notasAbertas.add(b.dataset.nota); desenhar(); $('[data-n="' + b.dataset.nota + '"]', el)?.focus(); }));
+      $$('[data-n]', el).forEach(t => t.addEventListener('change', () => { const v = o.checks[t.dataset.n] = o.checks[t.dataset.n] || {}; v.note = t.value; notasAbertas.delete(t.dataset.n); salvar(); }));
     };
     desenhar();
   }
@@ -832,7 +958,7 @@
     const errCopy = cs.filter(c => copyVazia(o, c) || problemasCopy(o, c).some(x => x[0] === 'erro'));
     add(errCopy.length ? 'falta' : 'ok', errCopy.length ? 'Copy sem texto ou com erro: ' + errCopy.join(', ') + '.' : 'Copy de todos os canais dentro das regras.', 'copy');
     const total = Number(String(o.segment.total || '').replace(/\D/g, ''));
-    if (total > 500000) add(tem(o.query.top) ? 'ok' : 'falta', tem(o.query.top) ? 'Base acima de 500 mil com TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução.' : 'Base acima de 500 mil sem limite TOP: combine o corte com o DBM.', 'queries');
+    if (total > 500000) add(tem(topEfetivo(o)) ? 'ok' : 'falta', tem(topEfetivo(o)) ? 'Base acima de 500 mil com TOP ' + Number(topEfetivo(o)).toLocaleString('pt-BR') + ' por execução.' : 'Base acima de 500 mil sem limite TOP: combine o corte com o DBM.', 'queries');
     const fim = parseData(o.end);
     add(fim && fim >= new Date(new Date().toDateString()) ? 'ok' : 'falta', fim ? (fim >= new Date(new Date().toDateString()) ? 'Data de fim (End Date da automação): ' + fim.toLocaleDateString('pt-BR') + '.' : 'A data de fim já passou: confirme a vigência.') : 'Data de fim não informada: é o End Date da automação.', 'briefing');
     const n = Number(at.atividades);
@@ -866,7 +992,7 @@
   function textosAtivacao(o) {
     const b = G.base(o.taxonomy), at = o.ativacao || {};
     const total = Number(String(o.segment.total || '').replace(/\D/g, ''));
-    const volume = tem(o.query.top) ? 'TOP ' + Number(o.query.top).toLocaleString('pt-BR') + ' por execução' + (total ? ' (base de ' + total.toLocaleString('pt-BR') + ' registros)' : '') : (total ? 'base inteira (' + total.toLocaleString('pt-BR') + ' registros)' : 'base inteira');
+    const volume = tem(topEfetivo(o)) ? 'TOP ' + Number(topEfetivo(o)).toLocaleString('pt-BR') + ' por execução' + (total ? ' (base de ' + total.toLocaleString('pt-BR') + ' registros)' : '') : (total ? 'base inteira (' + total.toLocaleString('pt-BR') + ' registros)' : 'base inteira');
     const ini = parseData(o.start), fim = parseData(o.end);
     const smit = 'Assunto: Solicitação de ativação ' + b + '\n\nOlá, time do SMIT!\n\nSolicito a ativação da jornada abaixo. O Checklist de Ativação, com os prints dos testes, segue em anexo.\n\n' +
       'OS do Hike: ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + '\nJornada: ' + b + '\nAutomação: AUT_' + b + '\nDE de disparo: ' + b + G.DISPARO + '\n' +
@@ -877,15 +1003,11 @@
     const solicitante = 'Assunto: Evidências de teste da OS ' + (o.number || '') + '\n\nOlá' + (nome ? ', ' + nome : '') + '!\n\nA jornada da OS ' + (o.number || '') + (o.title ? ' (' + o.title + ')' : '') + ' foi testada com a seed list. Seguem em anexo os prints de ' + (o.channels || []).join(', ') + '.\n\n' +
       'Pode conferir textos, imagens e links e me confirmar a aprovação por aqui? Com o seu ok, peço a ativação ao SMIT.\n\nObrigado!';
     const agenda = 'Automação: AUT_' + b + '\nSchedule: início às 03:45 · frequência Weekdays · End Date ' + (fim ? fim.toLocaleDateString('pt-BR') : '[data de fim da OS]') + '\nDepois: Save e Activate.';
-    return { smit, solicitante, teste: 'Favor ativar o teste da jornada ' + b + '_test', agenda };
-  }
-
-  function carregarScript(url) {
-    return new Promise((ok, falha) => { if (window.PptxGenJS) return ok(); const s = document.createElement('script'); s.src = url; s.onload = ok; s.onerror = () => falha(new Error('não foi possível carregar o gerador de PPT')); document.head.appendChild(s); });
+    return { smit, solicitante, teste: C.CONFIG.MSG_TESTE_TEAMS.replace('{jornada}', b), agenda };
   }
 
   async function gerarPPT(o) {
-    await carregarScript('https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js');
+    if (!window.PptxGenJS) await window.JK_LIBS.carregar('pptx');
     const b = G.base(o.taxonomy), at = o.ativacao || {}, prints = printsMem[o.id] || {};
     const pptx = new window.PptxGenJS();
     pptx.layout = 'LAYOUT_WIDE';
@@ -932,7 +1054,7 @@
       const cs = o.channels || [];
       const prints = printsMem[o.id] = printsMem[o.id] || {};
       itensCopia.length = 0;
-      itensCopia.push({ id: 'pedido_teste', nome: 'Pedido de teste no Teams (canal cross)', valor: tx.teste },
+      itensCopia.push({ id: 'pedido_teste', nome: 'Pedido de teste no Teams (canal ' + C.CONFIG.CANAL_TEAMS_TESTE + ')', valor: tx.teste },
         { id: 'email_solicitante', nome: 'E-mail de evidências ao solicitante', valor: tx.solicitante, dica: 'Anexe o PPT gerado acima ou os prints.' },
         { id: 'email_smit', nome: 'E-mail de pedido de ativação ao SMIT', valor: tx.smit, dica: 'Anexe o Checklist de Ativação gerado nesta página.' },
         { id: 'agenda_automacao', nome: 'Agendamento da automação (depois da confirmação do SMIT)', valor: tx.agenda });
@@ -943,7 +1065,7 @@
         '<div class="f" style="max-width:280px;margin-bottom:12px"><label for="atAtiv">Quantidade de atividades na jornada</label><input id="atAtiv" type="number" min="1" max="999" value="' + esc(at.atividades || '') + '" placeholder="veja no canvas"></div>' +
         '<ul class="pre">' + pre.map(x => '<li class="' + x.estado + '"><span class="ico" aria-hidden="true">' + (x.estado === 'ok' ? '✓' : x.estado === 'falta' ? '!' : '?') + '</span><span>' + esc(x.texto) + '</span>' +
           (x.estado !== 'ok' && x.passo !== 'ativacao' ? '<a href="#/os/' + encodeURIComponent(o.id) + '/' + x.passo + '">resolver</a>' : '') + '</li>').join('') + '</ul></section>' +
-        '<section class="sec"><div class="sec-head"><div><h2>Teste com a seed list</h2><p>Copie a jornada para ' + esc(G.base(o.taxonomy)) + '_test, troque a entrada para a Sid list a cross V2 e peça a ativação do teste.</p></div></div><div class="copy-list">' + item('pedido_teste', 1) + '</div></section>' +
+        '<section class="sec"><div class="sec-head"><div><h2>Teste com a seed list</h2><p>Copie a jornada para ' + esc(G.base(o.taxonomy)) + '_test, troque a entrada para a ' + esc(C.CONFIG.SEED_LIST) + ' e peça a ativação do teste.</p></div></div><div class="copy-list">' + item('pedido_teste', 1) + '</div></section>' +
         '<section class="sec"><div class="sec-head"><div><h2>Prints dos testes</h2><p>Anexe os prints de cada canal para entrarem no PPT. Eles ficam só nesta aba e não são salvos.</p></div></div>' +
         (cs.length ? '<div class="prints">' + cs.map(c => '<div class="print-canal"><div class="lab"><b>' + esc(c) + '</b><span class="hint">' + ((prints[c] || []).length === 1 ? '1 imagem' : (prints[c] || []).length + ' imagens') + '</span><label class="btn btn-sm">Anexar<input type="file" accept="image/*" multiple hidden data-print="' + esc(c) + '"></label>' +
           ((prints[c] || []).length ? '<button class="btn btn-sm btn-quiet" data-limpar="' + esc(c) + '">Limpar</button>' : '') + '</div><div class="thumbs">' + (prints[c] || []).map(im => '<img src="' + im.url + '" alt="Print de ' + esc(c) + ': ' + esc(im.nome) + '">').join('') + '</div></div>').join('') + '</div>'
@@ -1012,8 +1134,14 @@
         if (existente && confirm('A OS ' + v.number + ' já está no app. Atualizar a existente com os dados deste PDF?\n\nCancelar cria uma OS separada.')) o = existente;
       }
       const nova = !o;
-      if (nova) { o = novaOS(); data.os.push(o); }
-      Object.assign(o, v);
+      let mudados = null;
+      if (nova) { o = novaOS(); data.os.push(o); Object.assign(o, v); }
+      else {
+        importando = null; render();
+        mudados = await escolherCamposReimportados(o, v, r.sources);
+        if (!mudados) { toast('Reimportação cancelada. Nada mudou.'); return; }
+        mudados.forEach(k => { o[k] = v[k]; if (o.editados) delete o.editados[k]; });
+      }
       o.channels = C.CANAIS.filter(c => canais.includes(c) || (o.channels || []).includes(c));
       o.copyOrigem = o.copyOrigem || {};
       const desc = G.copiaDaDescricao(o.description);
@@ -1042,11 +1170,14 @@
       });
       o.copyCandidatas = desc.candidatas;
       o.cortados = r.cortados || [];
-      o.sources = r.sources; o.comments = r.comments; o.otherChannels = r.outrosCanais; o.extractionMode = r.modo;
+      o.naoReconhecidos = r.naoReconhecidos || [];
+      o.sources = nova ? r.sources : Object.assign({}, o.sources, Object.fromEntries((mudados || []).filter(k => r.sources[k]).map(k => [k, r.sources[k]])));
+      o.comments = r.comments; o.otherChannels = r.outrosCanais; o.extractionMode = r.modo;
       Object.entries(r.segment || {}).forEach(([k, val]) => { if (tem(val) && !tem(o.segment[k])) o.segment[k] = val; });
       if (!o.stage && v.stage) o.stage = v.stage;
       o.revisado = null;
-      log(o, nova ? 'OS criada pelo PDF' : 'PDF reimportado', file.name + ' · ' + (r.modo === 'ocr' ? 'OCR por célula' : 'camada de texto') + ' · ' + Object.keys(r.values).length + ' campos');
+      log(o, nova ? 'OS criada pelo PDF' : 'PDF reimportado', file.name + ' · ' + (r.modo === 'ocr' ? 'OCR por célula' + (bruto.leitores > 1 ? ' (' + bruto.leitores + ' leitores)' : '') : 'camada de texto') + ' · ' + Math.round((bruto.ms || 0) / 1000) + ' s · ' +
+        (nova ? Object.keys(r.values).length + ' campos' : (mudados.length ? 'campos atualizados: ' + mudados.map(rotuloCampo).join(', ') : 'nenhum campo alterado')));
       salvar();
       importando = null;
       toast('OS ' + (o.number || '') + ' lida' + (r.modo === 'ocr' ? ' por OCR: confira os campos.' : '.'));
@@ -1057,8 +1188,181 @@
     }
   }
 
+  // ------------------------------------------------------------- reimportação com diff
+  const ROTULOS_EXTRAS = { stage: 'Etapa', taxonomyCount: 'Quantidade de taxonomias', otherInstructions: 'Comunicações – Outros', dateTimezoneWarning: 'Aviso de fuso nas datas' };
+  const rotuloCampo = (k) => ROTULOS_EXTRAS[k] || (C.GRUPOS_BRIEFING.flatMap(g => g.campos).find(f => f[0] === k) || [k, k])[1];
+  async function escolherCamposReimportados(o, v, fontes) {
+    const linhas = D.diffReimportacao(o, v);
+    if (!linhas.length) return [];
+    const r = await dialogo({
+      titulo: 'Reimportar PDF da OS ' + (o.number || ''),
+      corpo: '<p>Estes campos estão diferentes no PDF. Marcados por padrão: os vazios e os que vieram do PDF anterior sem edição sua. Edições feitas à mão ficam desmarcadas.</p>' +
+        '<div class="diff-tabela"><table><thead><tr><th scope="col"><span class="sr-only">Aplicar</span></th><th scope="col">Campo</th><th scope="col">Valor atual</th><th scope="col">Valor do PDF</th></tr></thead><tbody>' +
+        linhas.map(l => '<tr><td><input type="checkbox" name="c_' + esc(l.campo) + '" id="rc_' + esc(l.campo) + '"' + (l.marcado ? ' checked' : '') + '></td><th scope="row"><label for="rc_' + esc(l.campo) + '">' + esc(rotuloCampo(l.campo)) + '</label>' +
+          (l.editado ? '<span class="tag tag-falta">editado à mão</span>' : '') + '</th><td>' + (tem(l.atual) ? esc(l.atual) : '<span class="muted">vazio</span>') + '</td><td>' + esc(l.novo) + '</td></tr>').join('') +
+        '</tbody></table></div>',
+      botoes: [{ valor: 'aplicar', texto: 'Aplicar os marcados', primario: true }],
+    });
+    if (!r) return null;
+    return linhas.filter(l => r.campos['c_' + l.campo] === 'on').map(l => l.campo);
+  }
+
+  // ------------------------------------------------------------- exclusão com desfazer
+  function excluirOS(o) {
+    const i = data.os.indexOf(o);
+    sync.excluidas.add(o.id); data.os.splice(i, 1); salvarAgora();
+    ir('#/');
+    toast('OS ' + (o.number || o.title || '') + ' excluída.', { rotulo: 'Desfazer', fazer: () => {
+      sync.excluidas.delete(o.id); data.os.splice(Math.min(i, data.os.length), 0, o); sync.sujas.add(o.id); salvarAgora();
+      toast('Exclusão desfeita.'); render();
+    } });
+  }
+
+  // ------------------------------------------------------------- resumo da OS
+  function abrirResumo(o) {
+    const md = window.JKResumo.markdown(o);
+    const d = document.createElement('dialog');
+    d.className = 'dlg dlg-largo';
+    d.innerHTML = '<div class="dlg-conteudo"><h2>Resumo da OS ' + esc(o.number || '') + '</h2>' +
+      '<p class="hint">Evidência para o e-mail ao SMIT: identificação, nomes copiados, queries, copy validada, checklist com data e notas, e histórico. Não inclui credenciais nem nomes de pessoas.</p>' +
+      '<label class="sr-only" for="resumoMd">Resumo em Markdown</label><textarea id="resumoMd" class="mono resumo-md" readonly rows="18"></textarea>' +
+      '<div class="dlg-acoes"><button type="button" class="btn btn-primary" data-r="copiar">Copiar Markdown</button><button type="button" class="btn" data-r="imprimir">Imprimir ou salvar PDF</button><button type="button" class="btn btn-quiet" data-r="fechar">Fechar</button></div></div>';
+    document.body.appendChild(d);
+    d.querySelector('#resumoMd').value = md;
+    d.addEventListener('close', () => d.remove());
+    d.querySelector('[data-r=copiar]').addEventListener('click', async () => { await copiarTexto(md); log(o, 'Resumo exportado', 'Markdown copiado'); salvar(); toast('Resumo copiado.'); });
+    d.querySelector('[data-r=imprimir]').addEventListener('click', () => {
+      d.close();
+      const box = document.createElement('div'); box.id = 'impressao'; box.className = 'impressao';
+      box.innerHTML = window.JKResumo.paraHTML(md);
+      document.body.appendChild(box); document.body.classList.add('imprimindo');
+      const limpar = () => { box.remove(); document.body.classList.remove('imprimindo'); window.removeEventListener('afterprint', limpar); };
+      window.addEventListener('afterprint', limpar);
+      log(o, 'Resumo exportado', 'impressão/PDF'); salvar();
+      window.print();
+      setTimeout(() => { if (document.body.classList.contains('imprimindo') && !window.matchMedia('print').matches) limpar(); }, 1000);
+    });
+    d.querySelector('[data-r=fechar]').addEventListener('click', () => d.close());
+    d.showModal();
+  }
+
+  // ------------------------------------------------------------- diálogos
+  // dialogo({ titulo, corpo (HTML), botoes: [{ valor, texto, primario, perigo }] }) → Promise(valor | null)
+  function dialogo(op) {
+    return new Promise(ok => {
+      const d = document.createElement('dialog');
+      d.className = 'dlg';
+      d.innerHTML = '<form method="dialog"><h2>' + esc(op.titulo) + '</h2><div class="dlg-corpo">' + op.corpo + '</div><div class="dlg-acoes">' +
+        op.botoes.map(b => '<button class="btn ' + (b.primario ? 'btn-primary' : 'btn-quiet') + (b.perigo ? ' btn-danger' : '') + '" value="' + esc(b.valor) + '">' + esc(b.texto) + '</button>').join('') +
+        '<button class="btn btn-quiet" value="">Cancelar</button></div></form>';
+      document.body.appendChild(d);
+      let valor = null;
+      d.addEventListener('close', () => { const form = d.querySelector('form'); const campos = Object.fromEntries(new FormData(form).entries()); d.remove(); ok(valor ? { valor, campos } : null); });
+      d.querySelectorAll('.dlg-acoes button').forEach(b => b.addEventListener('click', () => { valor = b.value || null; }));
+      d.showModal();
+      const foco = d.querySelector('input, .dlg-acoes .btn-primary'); if (foco) foco.focus();
+    });
+  }
+
+  // ------------------------------------------------------------- backup
+  const BACKUP_KEY = 'akross_ultimo_backup';
+  const diasDesde = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 864e5);
+  function renderBackupInfo() {
+    const el = $('#backupInfo'); if (!el) return;
+    let ultimo = null; try { ultimo = localStorage.getItem(BACKUP_KEY); } catch (e) { /* */ }
+    const n = ultimo ? diasDesde(ultimo) : null;
+    el.textContent = !ultimo ? 'Nenhum backup baixado' : n === 0 ? 'Backup feito hoje' : 'Backup há ' + n + (n === 1 ? ' dia' : ' dias');
+    el.classList.toggle('velho', data.os.length > 0 && (n === null || n > 7));
+  }
+  function baixarArquivo(nome, texto) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
+    a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const carimbo = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  function baixarBackupCompleto(prefixo) {
+    salvarAgora();
+    baixarArquivo((prefixo || 'jornadas-akross-backup') + '-' + carimbo() + '.json', JSON.stringify(D.paraPersistir(data), null, 2));
+  }
+  async function backup() {
+    const r = await dialogo({
+      titulo: 'Baixar backup',
+      corpo: '<p class="aviso-lgpd"><b>O arquivo contém dados pessoais</b>: nomes e e-mails de solicitantes, responsáveis e autores de comentários do Hike. Guarde em local de acesso restrito e não envie por canais abertos (LGPD).</p>' +
+        '<fieldset class="opcoes"><legend class="sr-only">Tipo de backup</legend>' +
+        '<label><input type="radio" name="tipo" value="completo" checked> <span><b>Completo</b> · restaura tudo neste ou em outro navegador.</span></label>' +
+        '<label><input type="radio" name="tipo" value="anonimo"> <span><b>Sem dados pessoais</b> · nomes viram "[removido]" e e-mails viram "[e-mail removido]". Serve para compartilhar ou relatar problemas; não substitui o completo.</span></label></fieldset>' +
+        '<div class="f"><label for="bkSenha">Senha para proteger o arquivo (opcional)</label><input id="bkSenha" name="senha" type="password" autocomplete="new-password" placeholder="Deixe vazio para não cifrar"><span class="hint">Cifragem AES-GCM no navegador. Sem a senha não há como recuperar o conteúdo.</span></div>',
+      botoes: [{ valor: 'baixar', texto: 'Baixar', primario: true }],
+    });
+    if (!r) return;
+    salvarAgora();
+    const anonimo = r.campos.tipo === 'anonimo';
+    let conteudo = anonimo ? D.anonimizar(data) : D.paraPersistir(data);
+    let texto = JSON.stringify(conteudo, null, 2);
+    if (r.campos.senha) texto = JSON.stringify(await D.cifrar(texto, r.campos.senha), null, 2);
+    baixarArquivo('jornadas-akross-' + (anonimo ? 'sem-dados-pessoais' : 'backup') + (r.campos.senha ? '-cifrado' : '') + '-' + carimbo() + '.json', texto);
+    if (!anonimo) { try { localStorage.setItem(BACKUP_KEY, agora()); } catch (e) { /* */ } renderBackupInfo(); }
+    toast(anonimo ? 'Backup sem dados pessoais baixado.' : 'Backup baixado.');
+  }
+
+  async function restaurar(arquivo) {
+    let j;
+    try { j = JSON.parse(await arquivo.text()); } catch (e) { toast('Esse arquivo não é um backup do app (JSON inválido).'); return; }
+    if (D.estaCifrado(j)) {
+      const s = await dialogo({ titulo: 'Backup protegido por senha', corpo: '<div class="f"><label for="rsSenha">Senha do arquivo</label><input id="rsSenha" name="senha" type="password" autocomplete="current-password" required></div>', botoes: [{ valor: 'abrir', texto: 'Abrir', primario: true }] });
+      if (!s) return;
+      try { j = JSON.parse(await D.decifrar(j, s.campos.senha || '')); } catch (e) { toast('Não foi possível abrir o backup: ' + e.message + '.'); return; }
+    }
+    if (!j || !Array.isArray(j.os)) { toast('Esse arquivo não é um backup do app.'); return; }
+    const r = await dialogo({
+      titulo: 'Restaurar backup',
+      corpo: '<p>O arquivo tem ' + j.os.length + ' OS; este navegador tem ' + data.os.length + '.' + (j.anonimizado ? ' <b>Atenção:</b> é um backup sem dados pessoais (nomes e e-mails foram removidos).' : '') + '</p>' +
+        '<ul class="pre"><li><b>Mesclar</b> junta as duas listas pela OS; quando a mesma OS está nos dois, fica a atualizada mais recentemente.</li><li><b>Substituir</b> apaga as OS deste navegador e deixa só as do arquivo.</li></ul>' +
+        '<p class="hint">Antes de aplicar, o app baixa automaticamente uma cópia do estado atual.</p>',
+      botoes: [{ valor: 'mesclar', texto: 'Mesclar', primario: true }, { valor: 'substituir', texto: 'Substituir', perigo: true }],
+    });
+    if (!r) return;
+    if (data.os.length) baixarBackupCompleto('jornadas-akross-antes-de-restaurar');
+    j.os.forEach(migrar);
+    if (r.valor === 'substituir') data.os = j.os;
+    else data.os = D.mesclar(data.os, j.os).os;
+    // Restaurar é uma decisão explícita: grava a lista inteira, sem mesclar com outras abas.
+    sync.sujas = new Set(data.os.map(o => o.id)); sync.forcar = new Set(sync.sujas); sync.base = {};
+    sync.excluidas = new Set((lerGravado()?.os || []).map(o => o.id).filter(id => !data.os.some(o => o.id === id)));
+    salvarAgora();
+    toast(r.valor === 'substituir' ? 'Backup restaurado.' : 'Backup mesclado.');
+    ir('#/');
+  }
+
+  async function limparEncerradas() {
+    const ehEncerrada = (o) => C.ETAPAS_ENCERRADAS.includes(o.stage);
+    const passo1 = await dialogo({
+      titulo: 'Apagar OS encerradas',
+      corpo: '<p>Apaga deste navegador as OS em Produção, Finalização ou Canceladas que não são atualizadas há mais de:</p><div class="f"><label for="lpDias">Dias sem atualização</label><input id="lpDias" name="dias" type="number" min="1" value="90" required></div>',
+      botoes: [{ valor: 'ver', texto: 'Ver quais seriam apagadas', primario: true }],
+    });
+    if (!passo1) return;
+    const dias = Math.max(1, Number(passo1.campos.dias) || 90);
+    const alvo = D.encerradasAntigas(data.os, dias, ehEncerrada);
+    if (!alvo.length) { toast('Nenhuma OS encerrada há mais de ' + dias + ' dias.'); return; }
+    const r = await dialogo({
+      titulo: 'Apagar ' + alvo.length + (alvo.length > 1 ? ' OS?' : ' OS?'),
+      corpo: '<p>Estas OS serão apagadas deste navegador:</p><ul class="pre lista-apagar">' + alvo.map(o => '<li><b>' + esc(o.number || 'sem número') + '</b> · ' + esc(o.title || 'Sem título') + ' · ' + esc(o.stage) + ' · atualizada em ' + esc(dataHora(o.updated)) + '</li>').join('') + '</ul><p class="hint">Antes de apagar, o app baixa automaticamente um backup completo.</p>',
+      botoes: [{ valor: 'apagar', texto: 'Apagar ' + alvo.length, primario: true, perigo: true }],
+    });
+    if (!r) return;
+    baixarBackupCompleto('jornadas-akross-antes-de-limpar');
+    const ids = new Set(alvo.map(o => o.id));
+    ids.forEach(id => sync.excluidas.add(id));
+    data.os = data.os.filter(o => !ids.has(o.id));
+    salvarAgora();
+    toast(alvo.length + (alvo.length > 1 ? ' OS apagadas.' : ' OS apagada.'));
+    ir('#/');
+  }
+
   // ------------------------------------------------------------- ações gerais
   document.addEventListener('click', e => {
+    const alvo = e.target.closest('[data-ir]');
+    if (alvo && osAtual()) { irParaAlvo(osAtual(), alvo.dataset.ir); return; }
     const b = e.target.closest('[data-acao]'); if (!b) return;
     const o = osAtual();
     switch (b.dataset.acao) {
@@ -1066,10 +1370,12 @@
       case 'reimportar': $('#pdfInput').dataset.alvo = o?.id || ''; $('#pdfInput').click(); break;
       case 'nova': criarEmBranco(); break;
       case 'excluir':
-        if (o && confirm('Excluir a OS ' + (o.number || o.title || '') + ' deste navegador? Isso não pode ser desfeito (a não ser por um backup).')) {
-          data.os = data.os.filter(x => x.id !== o.id); salvar(); toast('OS excluída.'); ir('#/');
-        }
+        if (o) excluirOS(o);
         break;
+      case 'resumo': if (o) abrirResumo(o); break;
+      case 'backup-agora': baixarBackupCompleto(); try { localStorage.setItem(BACKUP_KEY, agora()); } catch (e) { /* cheio */ } renderBackupInfo(); break;
+      case 'recarregar': location.reload(); break;
+      case 'manter-minha': sync.conflitos.forEach(id => sync.forcar.add(id)); salvarAgora(); break;
       case 'revisar': if (o) { o.revisado = agora(); log(o, 'Briefing revisado', ''); salvar(); $('#diag').innerHTML = htmlDiag(o); atualizarCabecalho(o); } break;
       case 'desrevisar': if (o) { o.revisado = null; log(o, 'Revisão desfeita', ''); salvar(); $('#diag').innerHTML = htmlDiag(o); atualizarCabecalho(o); } break;
     }
@@ -1080,29 +1386,26 @@
   $('#btnNova').addEventListener('click', criarEmBranco);
   $('#pdfInput').addEventListener('change', e => { const f = e.target.files[0]; const alvo = e.target.dataset.alvo || null; e.target.value = ''; if (f) importarPDF(f, alvo); });
   $('#busca').addEventListener('input', renderSidebar);
+  // Tema: sem escolha salva, segue o sistema (tema.js); o botão grava a escolha e indica o estado em aria-pressed.
+  const atualizarBotaoTema = () => { const escuro = document.documentElement.dataset.theme === 'dark'; $('#btnTema').setAttribute('aria-pressed', String(escuro)); $('#btnTema').title = escuro ? 'Tema escuro ligado: clique para usar o claro' : 'Tema claro: clique para usar o escuro'; };
   $('#btnTema').addEventListener('click', () => {
     const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark';
     try { localStorage.setItem('akross_theme', d.dataset.theme); } catch (e) { /* sem armazenamento */ }
+    atualizarBotaoTema();
   });
-  $('#btnBackup').addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = 'jornadas-akross-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); URL.revokeObjectURL(a.href);
-    toast('Backup baixado.');
-  });
+  window.addEventListener('jk-tema', atualizarBotaoTema);
+  atualizarBotaoTema();
+  $('#btnBackup').addEventListener('click', backup);
   $('#btnRestaurar').addEventListener('click', () => $('#jsonInput').click());
-  $('#jsonInput').addEventListener('change', async e => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    try {
-      const j = JSON.parse(await f.text()); if (!Array.isArray(j.os)) throw new Error('formato inválido');
-      if (confirm('Substituir as ' + data.os.length + ' OS deste navegador pelas ' + j.os.length + ' do backup?')) { j.os.forEach(migrar); data = j; salvar(); toast('Backup restaurado.'); ir('#/'); }
-    } catch (err) { toast('Não foi possível restaurar: ' + err.message + '.'); }
-  });
+  $('#jsonInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restaurar(f); });
+  $('#btnLimpar').addEventListener('click', limparEncerradas);
   // Soltar um PDF em qualquer lugar da janela também importa.
   window.addEventListener('dragover', e => e.preventDefault());
   window.addEventListener('drop', e => { e.preventDefault(); if (e.target.closest && e.target.closest('#drop')) return; const f = e.dataTransfer?.files?.[0]; if (f) importarPDF(f, null); });
 
-  salvar();
+  salvarAgora(); // grava o que a migração normalizou
   renderLinks(false);
+  renderBackupInfo();
+  $('#versaoRegras').textContent = 'Regras ' + C.RULES_VERSION + ' · revisadas em ' + C.RULES_REVIEWED_AT.split('-').reverse().join('/');
   render();
 })();

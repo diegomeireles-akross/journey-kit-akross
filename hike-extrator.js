@@ -20,13 +20,23 @@
 (function (global) {
   'use strict';
 
+  // Bibliotecas: bibliotecas.js define JK_LIBS (carregar sob demanda a partir de ./vendor).
   const CFG = Object.assign({
-    pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
-    tesseract: {}, // opções extras para Tesseract.createWorker (workerPath, corePath, langPath)
+    carregar: null, // async (grupo: 'pdf' | 'ocr') => void
+    pdfWorker: 'vendor/pdf.worker.min.js',
+    tesseract: {}, // opções para Tesseract.createWorker, ou função async que as devolve
     escala: 200 / 72, // 200 dpi: bom equilíbrio entre precisão do OCR e tempo
+    // Limiares da detecção da grade (tons de cinza de 0 a 255):
+    tinta: 245,        // pixel mais escuro que isso conta como tinta (a grade do Hike é cinza-claro, perto de 230)
+    tintaTexto: 160,   // para dizer se uma célula tem conteúdo, só conta pixel bem escuro (texto, não grade)
+    linhaMin: 0.45,    // linha horizontal da tabela: sequência contínua de tinta com pelo menos 45% da largura da página
+    bordaMin: 0.9,     // borda vertical de uma faixa: coluna com tinta em pelo menos 90% da altura da faixa
+    // OCR: quantos workers do Tesseract leem células em paralelo (cada um carrega o modelo, ~40 MB de memória).
+    ocrWorkers: Math.max(1, Math.min(3, (global.navigator && global.navigator.hardwareConcurrency) || 2)),
+    confiancaMin: 70,  // abaixo disso (0–100, do Tesseract) o campo lido por OCR é marcado para conferir
   }, global.JK_LIBS || {});
 
-  const TINTA = 245; // pixel mais escuro que isso conta como "tinta" (a grade do Hike é cinza-claro)
+  const TINTA = CFG.tinta;
 
   // ---------------------------------------------------------------- geometria
 
@@ -37,7 +47,7 @@
     return g;
   }
 
-  // Linhas horizontais: maior sequência contínua de tinta >= 45% da largura.
+  // Linhas horizontais: maior sequência contínua de tinta >= CFG.linhaMin da largura.
   function linhasHorizontais(g, w, h) {
     const brutas = [];
     for (let y = 0; y < h; y++) {
@@ -46,7 +56,7 @@
       for (let x = 0; x < w; x++) {
         if (g[base + x] < TINTA) { if (!run) ini = x; run++; if (run > melhor) { melhor = run; melhorIni = ini; } } else run = 0;
       }
-      if (melhor >= w * 0.45) brutas.push({ y, x0: melhorIni, x1: melhorIni + melhor - 1 });
+      if (melhor >= w * CFG.linhaMin) brutas.push({ y, x0: melhorIni, x1: melhorIni + melhor - 1 });
     }
     const linhas = [];
     for (const l of brutas) {
@@ -57,7 +67,7 @@
     return linhas;
   }
 
-  // Bordas verticais dentro de uma faixa: colunas com tinta em >= 90% da altura.
+  // Bordas verticais dentro de uma faixa: colunas com tinta em >= CFG.bordaMin da altura.
   function bordasVerticais(g, w, y0, y1, x0, x1) {
     const altura = y1 - y0;
     if (altura < 4) return [];
@@ -65,7 +75,7 @@
     for (let x = Math.max(0, x0 - 4); x <= Math.min(w - 1, x1 + 4); x++) {
       let tinta = 0;
       for (let y = y0; y < y1; y++) if (g[y * w + x] < TINTA) tinta++;
-      if (tinta >= altura * 0.9) xs.push(x);
+      if (tinta >= altura * CFG.bordaMin) xs.push(x);
     }
     const bordas = [];
     for (const x of xs) {
@@ -78,7 +88,7 @@
   function temTinta(g, w, r) {
     let n = 0;
     for (let y = r.top; y < r.top + r.height; y++)
-      for (let x = r.left; x < r.left + r.width; x++) if (g[y * w + x] < 160 && ++n > 12) return true;
+      for (let x = r.left; x < r.left + r.width; x++) if (g[y * w + x] < CFG.tintaTexto && ++n > 12) return true;
     return false;
   }
 
@@ -154,61 +164,70 @@
 
   function limpar(t) { return String(t || '').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim(); }
 
+  // OCR com 1 a N workers. Se faltar memória para os extras, segue com os que subiram (mínimo 1).
+  async function prepararOCR(avisar) {
+    avisar('PDF sem camada de texto: preparando o OCR em português…');
+    const opcoes = typeof CFG.tesseract === 'function' ? await CFG.tesseract() : CFG.tesseract;
+    const T = global.Tesseract;
+    if (!T) throw new Error('Tesseract.js não carregou (confira a pasta vendor).');
+    const novo = async () => { const w = await T.createWorker('por', 1, opcoes); await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }); return w; };
+    const workers = [await novo()];
+    for (let i = 1; i < CFG.ocrWorkers; i++) {
+      try { workers.push(await novo()); } catch (e) { break; } // memória insuficiente: fica com os que já subiram
+    }
+    if (workers.length === 1) return { ler: (canvas, r) => workers[0].recognize(canvas, { rectangle: r }), encerrar: () => workers[0].terminate(), n: 1 };
+    const sch = T.createScheduler();
+    workers.forEach(w => sch.addWorker(w));
+    return { ler: (canvas, r) => sch.addJob('recognize', canvas, { rectangle: r }), encerrar: () => sch.terminate(), n: workers.length };
+  }
+
+  // Lê o PDF página a página: renderiza, acha a grade, lê as células e libera a página antes da próxima.
   async function extrair(file, aoProgredir) {
     const avisar = aoProgredir || function () {};
-    if (!global.pdfjsLib) throw new Error('PDF.js não carregou. Verifique a conexão e tente novamente.');
+    const inicio = Date.now();
+    if (CFG.carregar) await CFG.carregar('pdf');
+    if (!global.pdfjsLib) throw new Error('PDF.js não carregou (confira a pasta vendor).');
     global.pdfjsLib.GlobalWorkerOptions.workerSrc = CFG.pdfWorker;
     const pdf = await global.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    const nPaginas = pdf.numPages;
 
-    const paginas = [];
+    // 1ª passada, barata: conta os textos de cada página para decidir entre camada de texto e OCR.
     let comTexto = 0;
-    for (let n = 1; n <= pdf.numPages; n++) {
-      avisar('Renderizando página ' + n + ' de ' + pdf.numPages + '…');
-      const page = await pdf.getPage(n);
-      const vp = page.getViewport({ scale: CFG.escala });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
-      const g = tonsDeCinza(ctx, canvas.width, canvas.height);
-      const itens = await itensDeTexto(page, vp);
-      comTexto += itens.length;
-      paginas.push({ n, canvas, g, w: canvas.width, h: canvas.height, itens, linhas: celulasDaPagina(g, canvas.width, canvas.height) });
-    }
-
+    for (let n = 1; n <= pdf.numPages; n++) { const page = await pdf.getPage(n); comTexto += (await page.getTextContent()).items.filter(it => it.str && it.str.trim()).length; }
     const modo = comTexto > 20 ? 'texto' : 'ocr';
-    let worker = null;
-    if (modo === 'ocr') {
-      if (!global.Tesseract) throw new Error('Tesseract.js não carregou.');
-      avisar('PDF sem camada de texto: preparando OCR em português (o primeiro uso baixa o modelo do idioma)…');
-      worker = await global.Tesseract.createWorker('por', 1, CFG.tesseract);
-      await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
-    }
+    const ocr = modo === 'ocr' ? await prepararOCR(avisar) : null;
 
-    const total = paginas.reduce((a, p) => a + p.linhas.reduce((b, l) => b + l.celulas.length, 0), 0);
-    let feitas = 0;
     const linhas = [];
     try {
-      for (const p of paginas) {
-        for (const l of p.linhas) {
-          const textos = [];
-          for (const r of l.celulas) {
-            feitas++;
-            if (!temTinta(p.g, p.w, r)) { textos.push(''); continue; }
-            if (modo === 'texto') textos.push(limpar(textoDosItens(p.itens, r)));
-            else {
-              if (feitas % 5 === 0) avisar('Lendo células (OCR local): ' + Math.round(feitas / total * 100) + '%');
-              const res = await worker.recognize(p.canvas, { rectangle: r });
-              textos.push(limpar(res.data.text));
-            }
-          }
-          linhas.push({ pagina: p.n, textos, cortada: l.cortada, quebra: l.quebra });
-        }
+      for (let n = 1; n <= pdf.numPages; n++) {
+        avisar('Lendo a página ' + n + ' de ' + pdf.numPages + (ocr ? ' (OCR local' + (ocr.n > 1 ? ', ' + ocr.n + ' leitores' : '') + ')' : '') + '…');
+        const page = await pdf.getPage(n);
+        const vp = page.getViewport({ scale: CFG.escala });
+        let canvas = document.createElement('canvas');
+        canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        let g = tonsDeCinza(ctx, canvas.width, canvas.height);
+        const w = canvas.width;
+        const itens = modo === 'texto' ? await itensDeTexto(page, vp) : [];
+        const faixas = celulasDaPagina(g, w, canvas.height);
+        const lidas = faixas.map(l => l.celulas.map(r => {
+          if (!temTinta(g, w, r)) return { texto: '', conf: null };
+          if (modo === 'texto') return { texto: limpar(textoDosItens(itens, r)), conf: null };
+          return ocr.ler(canvas, r).then(res => ({ texto: limpar(res.data.text), conf: Math.round(res.data.confidence) }));
+        }));
+        // Com vários leitores, as células da página são lidas em paralelo.
+        let feitas = 0; const total = lidas.reduce((a, l) => a + l.length, 0);
+        const prontas = await Promise.all(lidas.map(l => Promise.all(l.map(x => Promise.resolve(x).then(v => { feitas++; if (ocr && feitas % 5 === 0) avisar('Página ' + n + ' de ' + pdf.numPages + ': ' + Math.round(feitas / total * 100) + '% das células (OCR local)'); return v; })))));
+        faixas.forEach((l, k) => linhas.push({ pagina: n, textos: prontas[k].map(c => c.texto), confs: prontas[k].map(c => c.conf), cortada: l.cortada, quebra: l.quebra }));
+        // Libera a página: o canvas e o array de cinza não são mais necessários.
+        canvas.width = 0; canvas.height = 0; canvas = null; g = null;
+        page.cleanup();
       }
-    } finally { if (worker) await worker.terminate(); }
-
-    return { modo, paginas: paginas.length, linhas };
+    } finally { if (ocr) await ocr.encerrar(); }
+    await pdf.destroy();
+    return { modo, paginas: nPaginas, linhas, ms: Date.now() - inicio, leitores: ocr ? ocr.n : 0 };
   }
 
   // ------------------------------------------------------------- mapeamento
@@ -297,7 +316,8 @@
     lista.forEach(x => { const dd = distancia(c, x); if (dd < dist) { dist = dd; melhor = x; } });
     return melhor || c;
   }
-  const SUFIXOS = ['SMS', 'RCS', 'PSH', 'EML', 'WPP', 'WIB'];
+  const K = global.JKCanais; // canais e domínios: canais.js
+  const SUFIXOS = Object.keys(K.CANAL_DO_SUFIXO);
   const soDigitos = (t) => String(t).toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/\D/g, '');
   // Corrige uma ou mais taxonomias lidas por OCR usando o que se sabe da OS e votação entre as linhas.
   function corrigirTaxonomias(texto, ctx) {
@@ -331,7 +351,7 @@
   // O OCR costuma ler "@" como "(Q", "(D" ou "©" e separar pontos com espaço.
   function corrigirEmail(e) {
     let s = String(e || '').replace(/\s+/g, '');
-    const dominio = '(?=(?:claro|akross|embratel|netservicos|globalhitss)[\\w.-]*\\.com)';
+    const dominio = '(?=(?:' + K.DOMINIOS_CORPORATIVOS.join('|') + ')[\\w.-]*\\.com)';
     s = s.replace(/[(\[{][A-Za-z©]?@/, '@');
     if (!s.includes('@')) s = s.replace(new RegExp('[(\\[{][A-Za-z©]?' + dominio, 'i'), '@');
     if (!s.includes('@')) s = s.replace(new RegExp('©?' + dominio, 'i'), '@');
@@ -380,6 +400,13 @@
     return seg;
   }
 
+  // Menor confiança entre as células lidas por OCR (null quando nada veio do OCR).
+  function menorConf(atual, confs) {
+    const v = (confs || []).filter(c => typeof c === 'number');
+    if (!v.length) return atual == null ? null : atual;
+    return Math.min(atual == null ? 100 : atual, ...v);
+  }
+
   function mapear(res, opcoes) {
     opcoes = opcoes || {};
     const pares = [], blocosComentario = [], filtros = [];
@@ -391,6 +418,7 @@
       if (l.quebra === 'inicio' && pares.length && l.textos.length >= 2 && !l.textos[0]) {
         const ant = pares[pares.length - 1];
         ant.valor = (ant.valor + '\n' + l.textos.slice(1).join(' ')).trim();
+        ant.conf = menorConf(ant.conf, (l.confs || []).slice(1));
         ant.cortada = ant.cortada || l.cortada;
         continue;
       }
@@ -400,7 +428,7 @@
       if (l.textos.length >= 2) {
         const rotulo = l.textos[0], valor = l.textos.slice(1).join(' ').trim();
         if (!rotulo || /^[.\-—\s]*$/.test(rotulo)) continue;
-        pares.push({ rotulo, valor, pagina: l.pagina, secao, cortada: !!l.cortada });
+        pares.push({ rotulo, valor, pagina: l.pagina, secao, cortada: !!l.cortada, conf: menorConf(null, (l.confs || []).slice(1)) });
       }
     }
 
@@ -421,7 +449,12 @@
       let v = pares[i].valor;
       if (/31\/12\/1969/.test(v)) v = ''; // data "vazia" do Hike (epoch)
       if (/^Especificar\s*:/i.test(v)) v = ''; // texto-modelo do formulário, não preenchido
-      if (v) { values[campo] = v; sources[campo] = { page: pares[i].pagina, snippet: pares[i].rotulo + ': ' + v.slice(0, 140), cortado: pares[i].cortada || undefined }; }
+      if (v) {
+        values[campo] = v;
+        const conf = pares[i].conf;
+        sources[campo] = { page: pares[i].pagina, snippet: pares[i].rotulo + ': ' + v.slice(0, 140), cortado: pares[i].cortada || undefined,
+          confianca: conf != null ? conf : undefined, conferir: conf != null && conf < CFG.confiancaMin ? true : undefined };
+      }
     }
     const cortados = Object.entries(sources).filter(([, f]) => f.cortado).map(([k]) => k);
 
@@ -456,7 +489,7 @@
     const escolha = values.communicationChoice || '';
     [['SMS', /\bSMS\b/i], ['RCS', /\bRCS\b/i], ['E-mail', /e-?mail/i], ['Push', /\bpush\b/i], ['WhatsApp', /whats\s?app/i], ['WibPush', /wib\s?push/i]]
       .forEach(([c, re]) => { if (re.test(escolha)) canais.add(c); });
-    const CANAL_SUF = { EML: 'E-mail', SMS: 'SMS', RCS: 'RCS', PSH: 'Push', WPP: 'WhatsApp', WIB: 'WibPush' };
+    const CANAL_SUF = K.CANAL_DO_SUFIXO;
     const suf = CANAL_SUF[String(values.taxonomy || '').split('_').pop()];
     if (suf) canais.add(suf);
     sufixosTax.forEach(x => canais.add(CANAL_SUF[x]));
@@ -479,8 +512,12 @@
 
     const comments = lerComentarios(blocosComentario);
     const segment = lerSegmento(comments);
-    return { values, sources, comments, segment, copies, outrosCanais, cortados, modo: res.modo, pares };
+    // Transparência: pares rótulo | valor que nenhum campo do app usou (com valor e fora do texto-modelo do Hike).
+    const naoReconhecidos = pares.filter((p, k) => !usados.has(k) && p.valor && !/^Especificar\s*:/i.test(p.valor) && !/31\/12\/1969/.test(p.valor) && !/^Comunica[cç][oõ]es\s*-/i.test(p.rotulo))
+      .map(p => ({ rotulo: p.rotulo, valor: p.valor, pagina: p.pagina, confianca: p.conf != null ? p.conf : undefined }));
+    const baixaConfianca = Object.entries(sources).filter(([, f]) => f.conferir).map(([k]) => k);
+    return { values, sources, comments, segment, copies, outrosCanais, cortados, naoReconhecidos, baixaConfianca, modo: res.modo, pares };
   }
 
   global.HikeExtrator = { extrair, mapear, corrigirTaxonomia, corrigirTaxonomias, aproximar, _interno: { celulasDaPagina, norm, semelhanca } };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,3 +1,4 @@
 *.pdf
 akross-jornadas-backup*.json
-jornadas-akross-backup*.json
+jornadas-akross-*.json
+conteudo.local.js

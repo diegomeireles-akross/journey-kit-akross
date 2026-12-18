@@ -1,0 +1,14 @@
+{
+  "modo": "ocr",
+  "linhas": [
+    { "pagina": 1, "textos": ["BRIEFING UNIFICADO - 100002"] },
+    { "pagina": 1, "textos": ["Criado em", "02/12/2026 14:27:58"] },
+    { "pagina": 1, "textos": ["Nr Jornada", "100002"] },
+    { "pagina": 1, "textos": ["Título Caso de Uso", "Campanha Sintética com Ruído"] },
+    { "pagina": 1, "textos": ["Centro de Custo", "10MZBR1IS13"] },
+    { "pagina": 1, "textos": ["E-mail Responsável Estratégia", "pessoa.teste(Qclaro.com.br"] },
+    { "pagina": 1, "textos": ["Taxonomia", "20261202 100002 MTC A1O REN A97 PRE PRE 10MZBR1IS13 SMS\n20261202 100002 MTC A10 REN A9S7 PRE PRE 10MZBR1S13 RCS"] },
+    { "pagina": 3, "textos": ["Comentários"] },
+    { "pagina": 3, "textos": ["Comentado por Pessoa DBM Teste (pessoa.dbm@exemplo.com.br) - 09/12/2026 10:46 Segmento disponibilizado para construção da jornada. Entrada: 20261202_100002_MTC_A10_REN_A97_PRE_PRE_10MZBR1S13 Pasta de entrada: 10MZBR1S13 Total de registros ativados: 372.362 Pontos de contato: - Telefone_SMS - numero de contato. - FLG_RCS_HABILITADO - flag de RCS. Após a autorização, o segmento será atualizado diariamente às 3h30, até 01/01/2027. Lembrete: A publicação leva entre 15 e 45 minutos para finalizar."] }
+  ]
+}

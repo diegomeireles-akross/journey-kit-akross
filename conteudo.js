@@ -9,7 +9,37 @@
 (function (global) {
   'use strict';
 
-  const CANAIS = ['E-mail', 'SMS', 'RCS', 'Push', 'WhatsApp', 'WibPush'];
+  // ==========================================================================================
+  // CONFIG — valores operacionais internos da Claro / Martech
+  // ------------------------------------------------------------------------------------------
+  // Shortcodes, sender profile, keyword de SMS, seed list e pasta, remetente, mensagem de teste
+  // no Teams, URLs internas e códigos de centro de custo. Nenhum é credencial, mas são informações
+  // internas: o time deve avaliar se o repositório PÚBLICO pode contê-los. Para manter valores fora
+  // do repositório, crie "conteudo.local.js" (já no .gitignore) com, por exemplo:
+  //   window.JK_CONFIG_LOCAL = { SHORTCODE_CLARO: '…', LINKS: [['Hike', 'https://…']] };
+  // O que estiver lá substitui o valor abaixo. Credenciais do APIGee NUNCA entram aqui nem lá.
+  // ==========================================================================================
+  const CONFIG = Object.assign({
+    SHORTCODE_CLARO: '6885',             // SMS para CELULAR CLAROMOVEL
+    SHORTCODE_CONCORRENCIA: '29656',     // SMS para CELULAR CONCORRENCIA (só com verba aprovada)
+    SHORTCODE_VIDEO: '6887',             // valor mostrado no vídeo 03; conflito com 6885 a confirmar
+    SENDER_PROFILE_FINAL: '5049',        // final do número do Sender Profile de WhatsApp
+    KEYWORD_SMS: 'STRESSTEST',           // keyword de opt-in do SMS
+    SEED_LIST: 'Sid list a cross V2',    // entrada da jornada de teste
+    PASTA_SEED_LIST: '10MZBR6B13',       // pasta (centro de custo) da seed list
+    CANAL_TEAMS_TESTE: 'cross',          // canal do Teams onde se pede o teste
+    MSG_TESTE_TEAMS: 'Favor ativar o teste da jornada {jornada}_test',
+    REMETENTE_EMAIL: 'relacionamento@minhaclaro.com.br',
+    CENTROS_CUSTO: ['10MZBR6B13', '10MZBR7G70', '10MZBRGS77', '10MZBR7S02', '10MZBR1S20', '87MZBR6B30', '10MZBR6B28', '10MZBR7M28', '87MZBR1S04', '10MZBR1S13', '87MZBR4S24', '10MZBRGS78'],
+    LINKS: [
+      ['Hike', 'https://dtm-claro.inpaas.com/#!/home'],
+      ['Marketing Cloud', 'https://mc.s11.exacttarget.com/cloud/#app/Marketing%20Cloud%20Dashboard/?ks=ks'],
+      ['Portal Martech: vídeos tutoriais', 'https://corpclarobr.sharepoint.com/sites/PortalMartech/SitePages/V%C3%ADdeos-Tutoriais-Martech.aspx'],
+      ['Portal Martech: Journey Builder e Custom Activity', 'https://corpclarobr.sharepoint.com/sites/PortalMartech/SitePages/Journey%20Builder%20e%20Custom%20Activity.aspx'],
+    ],
+  }, global.JK_CONFIG_LOCAL || {});
+
+  const CANAIS = global.JKCanais.LISTA; // fonte única: canais.js
 
   const ETAPAS = ['Escrevendo Requisito Funcional', 'Aprovação Time Produto', 'Aprovação GOV Martech', 'Debriefing Responsável Fábrica',
     'Refinamento Data Cloud', 'Aguardando Dados', 'Criando Segmento Data Cloud', 'Liberação de Credenciais', 'Campanha em Desenvolvimento',
@@ -77,8 +107,8 @@
     ['Por canal', []],
     ['Teste e homologação', [
       'Jornada _test criada por cópia, com waits longos removidos.',
-      'Entrada trocada para a Sid list a cross V2 (pasta do centro de custo 10MZBR6B13).',
-      'Teste pedido no Teams, canal cross: "Favor ativar o teste da jornada <taxonomia>_test".',
+      'Entrada trocada para a ' + CONFIG.SEED_LIST + ' (pasta do centro de custo ' + CONFIG.PASTA_SEED_LIST + ').',
+      'Teste pedido no Teams, canal ' + CONFIG.CANAL_TEAMS_TESTE + ': "' + CONFIG.MSG_TESTE_TEAMS.replace('{jornada}', '<taxonomia>') + '".',
       'Prints reais de cada canal recebidos e guardados.',
       'Checklist de Ativação do Drive preenchido, só com os canais usados.',
       'Aprovação formal do solicitante registrada (quem e quando).',
@@ -93,14 +123,22 @@
   ];
 
   const CHECKLIST_CANAL = {
-    SMS: ['Decision Split por Operadora_SMS: CELULAR CLAROMOVEL › shortcode 6885; CELULAR CONCORRENCIA › 29656 (só com verba aprovada); vazio › descartar. O vídeo 03 mostra 6887: confirme o shortcode vigente.',
-      'Message Definition BR, keyword STRESSTEST com opt-in.', 'Blockout window das 20h às 9h.', 'Variáveis no formato %%Campo%%.'],
+    SMS: ['Decision Split por Operadora_SMS: CELULAR CLAROMOVEL › shortcode ' + CONFIG.SHORTCODE_CLARO + '; CELULAR CONCORRENCIA › ' + CONFIG.SHORTCODE_CONCORRENCIA + ' (só com verba aprovada); vazio › descartar. O vídeo 03 mostra ' + CONFIG.SHORTCODE_VIDEO + ': confirme o shortcode vigente.',
+      'Message Definition BR, keyword ' + CONFIG.KEYWORD_SMS + ' com opt-in.', 'Blockout window das 20h às 9h.', 'Variáveis no formato %%Campo%%.'],
     RCS: ['Decision Split de RCS_Communication = 1 antes do envio, janela 9h–21h, retentativas e expiração definidas, alternativa para SMS ou e-mail.'],
     'E-mail': ['Tag de tracking antes do fechamento do body, %%unsub_center_url%% no rodapé, Einstein STO (24h) antes do envio, Engagement Split (bounces) antes do 2º e-mail, Einstein Frequency Split se aplicável.'],
     Push: ['Decision Split de Optin_MCM = 1 (ou Optin_MCR = 1), Phone_PUSH sem o 55, ação de clique definida (URL, OPEN_APP ou DEEP_LINK).'],
     WibPush: ['TemplateCode da iMusica, só Android com opt-in, texto estático sem acento, emoji ou variável, sufixo _WIB.'],
-    WhatsApp: ['Template aprovado pela Meta com opção "envie sair", Sender Profile final 5049, telefone com 55 e plano de aquecimento para volumes altos.'],
+    WhatsApp: ['Template aprovado pela Meta com opção "envie sair", Sender Profile final ' + CONFIG.SENDER_PROFILE_FINAL + ', telefone com 55 e plano de aquecimento para volumes altos.'],
   };
+
+  // Versão das regras deste arquivo (exibida no rodapé). Atualize quando mudar qualquer regra.
+  const RULES_VERSION = '2026.12.1';
+  const RULES_REVIEWED_AT = '2026-12-14';
+  // SMS: tamanho estimado de cada variável (%%Campo%% ou <<Campo>>) na contagem de mensagens. Editável por OS.
+  const SMS_TAMANHO_VARIAVEL = 15;
+  // Avisos de regra que precisam ficar visíveis enquanto não houver confirmação do time.
+  const AVISO_SHORTCODE = 'Shortcode: o Manual e a Colinha usam ' + CONFIG.SHORTCODE_CLARO + ' para CELULAR CLAROMOVEL, mas o vídeo 03 mostra ' + CONFIG.SHORTCODE_VIDEO + '. Confirme o vigente antes de configurar.';
 
   // Regras de copy. partes: campos da mensagem; max: limite rígido; alerta: limite de leitura.
   const SEM_ACENTO = /[À-ÿ]/;
@@ -149,9 +187,9 @@
     'SMS/nativo': [
       'Select Message (se já existir) ou New Message. Nome: taxonomia + _SMS_1.',
       'Message Definition: BR. Message Configuration: SHORTCODE.',
-      'Delivery Options: SUBSCRIBE ALL CONTACTS TO A KEYWORD › STRESSTEST › marcar Opt In.',
+      'Delivery Options: SUBSCRIBE ALL CONTACTS TO A KEYWORD › ' + CONFIG.KEYWORD_SMS + ' › marcar Opt In.',
       'Use custom settings for this message › blockout window das 8:00 PM às 9:00 AM.',
-      'Antes do SMS, Decision Split por Journey Data › Operadora_SMS: equal CELULAR CLAROMOVEL › shortcode 6885; equal CELULAR CONCORRENCIA › 29656 (só com verba no centro de custo); nulo › descartar.',
+      'Antes do SMS, Decision Split por Journey Data › Operadora_SMS: equal CELULAR CLAROMOVEL › shortcode ' + CONFIG.SHORTCODE_CLARO + '; equal CELULAR CONCORRENCIA › ' + CONFIG.SHORTCODE_CONCORRENCIA + ' (só com verba no centro de custo); nulo › descartar.',
     ],
     'SMS/custom': [
       'Arrastar Custom SMS. ' + CREDENCIAIS,
@@ -182,7 +220,7 @@
     'WhatsApp/nativo': [
       'Pedir o template por e-mail ao responsável de WhatsApp da Claro (contatos na Colinha), no modelo de solicitação: taxonomia, corpo, variáveis com exemplo, rodapé com "envie sair", botão e URL.',
       'Message Definition: Select Message › Template Message › Browse › pesquisar pela OS › conferir o sufixo do template › idioma português (Brasil) › variáveis (ex.: %%FirstName%%) › variável da URL › nome com a taxonomia.',
-      'Message Configuration: Sender Profile com número final 5049 › campo FormattedE164PhoneNumber.',
+      'Message Configuration: Sender Profile com número final ' + CONFIG.SENDER_PROFILE_FINAL + ' › campo FormattedE164PhoneNumber.',
       'Aquecer o template com volumes crescentes e acompanhar a saúde do número e do template no Portal Martech.',
     ],
     'E-mail/nativo': [
@@ -194,7 +232,7 @@
       'Einstein: STO imediatamente antes do envio (janela de 24 Hours); Frequency Split para desviar saturados; Scoring Split por persona ou probabilidade (detalhes abaixo).',
     ],
     'E-mail/custom': [
-      'Pedir o templateCode à equipe técnica com o HTML, o centro de custo pagador, o assunto e o remetente (geralmente relacionamento@minhaclaro.com.br).',
+      'Pedir o templateCode à equipe técnica com o HTML, o centro de custo pagador, o assunto e o remetente (geralmente ' + CONFIG.REMETENTE_EMAIL + ').',
       'Nome da atividade: taxonomia + _EML. ' + CREDENCIAIS,
       'Destinatário: EmailAddress. Claro ID: SubscriberKey. Código do modelo: templateCode.',
       'Com parâmetros: inserir os campos na mesma ordem do template, ex.: <<EmailAddress>>, <<FirstName>>.',
@@ -246,18 +284,13 @@
 
   // Centros de custo conhecidos: corrigem o que o OCR lê errado (ex.: 10MZBR1IS13 → 10MZBR1S13).
   // Os centros de custo das OS já salvas também entram na conta. Só códigos: nada de credenciais aqui.
-  const CENTROS_CUSTO = ['10MZBR6B13', '10MZBR7G70', '10MZBRGS77', '10MZBR7S02', '10MZBR1S20', '87MZBR6B30', '10MZBR6B28', '10MZBR7M28', '87MZBR1S04', '10MZBR1S13', '87MZBR4S24', '10MZBRGS78'];
+  const CENTROS_CUSTO = CONFIG.CENTROS_CUSTO;
 
   // Variáveis de sistema do Marketing Cloud que não são colunas da DE.
   const VARIAVEIS_SISTEMA = /^(unsub_center_url|Member_\w+|emailaddr|subscriberkey|_subscriberkey|view_email_url|profile_center_url)$/i;
 
   // Links padrão (editáveis por pessoa no app; ficam só no navegador).
-  const LINKS = [
-    ['Hike', 'https://dtm-claro.inpaas.com/#!/home'],
-    ['Marketing Cloud', 'https://mc.s11.exacttarget.com/cloud/#app/Marketing%20Cloud%20Dashboard/?ks=ks'],
-    ['Portal Martech: vídeos tutoriais', 'https://corpclarobr.sharepoint.com/sites/PortalMartech/SitePages/V%C3%ADdeos-Tutoriais-Martech.aspx'],
-    ['Portal Martech: Journey Builder e Custom Activity', 'https://corpclarobr.sharepoint.com/sites/PortalMartech/SitePages/Journey%20Builder%20e%20Custom%20Activity.aspx'],
-  ];
+  const LINKS = CONFIG.LINKS;
 
   // O que fazer em cada etapa do Hike. fase: revisar | aguardar | preparar | construir | testar | ativar | encerrada.
   // espera: passos do app que ainda dependem de outra etapa (ids das rotas).
@@ -295,5 +328,5 @@
   ];
   const AVISO_EVIDENCIAS = 'A versão oficial da jornada deve ser um draft gerado a partir da versão de teste. Os testes não devem se limitar às comunicações: é obrigatório validar se o comportamento do fluxo está de acordo com o esperado, possibilitando a identificação e a correção de eventuais erros de configuração. Para agilizar os testes, configure os waits como D0 ou em minutos.';
 
-  global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS, CENTROS_CUSTO };
-})(window);
+  global.JKConteudo = { RULES_VERSION, RULES_REVIEWED_AT, SMS_TAMANHO_VARIAVEL, AVISO_SHORTCODE, CONFIG, CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS, CENTROS_CUSTO };
+})(typeof window !== 'undefined' ? window : globalThis);

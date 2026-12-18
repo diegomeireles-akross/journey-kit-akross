@@ -1,0 +1,17 @@
+{
+  "modo": "texto",
+  "linhas": [
+    { "pagina": 1, "textos": ["BRIEFING UNIFICADO - 100001"] },
+    { "pagina": 1, "textos": ["Criado em", "05/01/2026 10:00:00"] },
+    { "pagina": 1, "textos": ["Solicitante", "Pessoa Solicitante Teste"] },
+    { "pagina": 1, "textos": ["Etapa Atual", "Aguardando Desenvolvimento"] },
+    { "pagina": 1, "textos": ["Nr Jornada", "100001"] },
+    { "pagina": 1, "textos": ["Título Caso de Uso", "Campanha Sintética de Teste"] },
+    { "pagina": 1, "textos": ["Centro de Custo", "10MZBR1S13"] },
+    { "pagina": 1, "textos": ["E-mail Responsável Estratégia", "pessoa.estrategia@claro.com.br"] },
+    { "pagina": 1, "textos": ["Tipo de Recorrência", "Diário"] },
+    { "pagina": 1, "textos": ["Taxonomia", "20260105 100001 MTC A10 REN A97 PRE PRE 10MZBR1S13 SMS"] },
+    { "pagina": 2, "textos": ["Comunicações - SMS", "Texto: Ola! Acesse https://exemplo.com.br/a e confira sua oferta."] },
+    { "pagina": 2, "textos": ["Comunicações - Push", "Especificar: título, descrição e Link"] }
+  ]
+}
