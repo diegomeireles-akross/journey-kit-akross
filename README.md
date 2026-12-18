@@ -1,4 +1,4 @@
-# Jornadas Akross
+# Akross Journey Kit
 
 Ficha de construção de jornadas no Salesforce Marketing Cloud (Claro / Martech) a partir da OS do Hike.
 Cada OS percorre sete passos: **Briefing → Nomes → Segmento e queries → Jornada → Canais → Checklist → Ativação**, mais o Histórico.

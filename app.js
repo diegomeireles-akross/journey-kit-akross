@@ -1,5 +1,5 @@
 /*
- * Jornadas Akross — interface.
+ * Akross Journey Kit — interface.
  * Depende de: JKConteudo (conteudo.js), JKGeradores (geradores.js), HikeExtrator (hike-extrator.js).
  * Dados: localStorage "akross_jornadas_v1" (mesmo formato das versões anteriores).
  * Rotas: #/ (todas as OS) · #/os/<id>/<passo>
@@ -372,7 +372,7 @@
   }
 
   function renderHome() {
-    document.title = 'Jornadas Akross';
+    document.title = 'Akross Journey Kit';
     const os = data.os;
     const abertas = os.filter(o => !C.ETAPAS_ENCERRADAS.includes(o.stage));
     const lista = os.filter(o => (!filtros.etapa || o.stage === filtros.etapa) && (!filtros.canal || (o.channels || []).includes(filtros.canal)) && (!filtros.andamento || !C.ETAPAS_ENCERRADAS.includes(o.stage)))
@@ -441,7 +441,7 @@
 
   // ------------------------------------------------------------------ a OS
   function renderOS(o) {
-    document.title = (o.number ? o.number + ' · ' : '') + 'Jornadas Akross';
+    document.title = (o.number ? o.number + ' · ' : '') + 'Akross Journey Kit';
     if (!$('#osHead') || $('#osHead').dataset.os !== o.id) $('#main').innerHTML = '<header class="os-head" id="osHead"></header><div class="page" id="osPage" role="tabpanel"></div>';
     renderHead(o);
     renderPasso(o);

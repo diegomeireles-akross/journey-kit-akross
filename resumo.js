@@ -22,7 +22,7 @@
     const b = G.base(o.taxonomy);
     const cs = o.channels || [];
     L.push('# Resumo da OS ' + linha(o.number || 'sem número') + (tem(o.title) ? ' · ' + linha(o.title) : ''), '');
-    L.push('Gerado em ' + dataHora(agora || new Date().toISOString()) + ' pelo Jornadas Akross' + (C.RULES_VERSION ? ' (regras ' + C.RULES_VERSION + ')' : '') + '.', '');
+    L.push('Gerado em ' + dataHora(agora || new Date().toISOString()) + ' pelo Akross Journey Kit' + (C.RULES_VERSION ? ' (regras ' + C.RULES_VERSION + ')' : '') + '.', '');
 
     L.push('## Identificação', '');
     const total = Number(String(o.segment.total || '').replace(/\D/g, ''));

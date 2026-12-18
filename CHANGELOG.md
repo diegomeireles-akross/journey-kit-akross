@@ -5,6 +5,7 @@ Mudanças de regra de negócio (taxonomias, shortcodes, limites de copy, formato
 ## Não publicado
 
 ### Claude no app (API com a chave da pessoa)
+- O app passa a se chamar **Akross Journey Kit** (título, barra lateral, README e resumo).
 - Botão **Claude** na barra lateral: chave de API e modelo (Sonnet 5.5 por padrão; Opus 5.5 e Haiku 5.5 opcionais), guardados só em `localStorage` (`akross_claude`), fora de backup e resumo. Gasto estimado do mês na barra lateral.
 - Briefing: "Análise do Claude" lê o PDF inteiro e devolve resumo, campos a corrigir (com "Aplicar"), copy, regras, contradições e perguntas.
 - Segmento e queries: "Query com o Claude" usa o nome real da DE de entrada, as colunas com tipos e a amostra; devolve queries copiáveis, campos e tipos das DEs, filtros e pendências, com conferência automática (apelidos, Decimal 38, chave primária, só SELECT).
