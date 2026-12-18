@@ -10,7 +10,7 @@
   const C = window.JKConteudo, G = window.JKGeradores, D = window.JKDados;
   const STORE = 'akross_jornadas_v1';
   const PASSOS = [
-    ['briefing', 'Briefing'], ['nomes', 'Nomes'], ['queries', 'Segmento e queries'],
+    ['briefing', 'Briefing'], ['nomes', 'Nomes'], ['queries', 'Segmento e queries'], ['jornada', 'Jornada'],
     ['copy', 'Canais'], ['checklist', 'Checklist'], ['ativacao', 'Ativação'], ['historico', 'Histórico'],
   ];
   const ICONE_OK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -468,7 +468,7 @@
       head.innerHTML = '<div class="os-head-inner">' +
         '<div class="os-title-row"><div><h1 class="os-title" id="hTitulo"></h1>' +
         '<div class="os-meta"><label>Etapa <select id="hEtapa">' + C.ETAPAS.map(e => '<option>' + esc(e) + '</option>').join('') + '</select></label><span id="hCanais"></span><span class="muted" id="hPct"></span></div></div>' +
-        '<div class="os-actions"><button class="btn btn-quiet btn-sm" data-acao="resumo" title="Resumo da OS para copiar (Markdown) ou imprimir em PDF">Exportar resumo</button><button class="btn btn-quiet btn-sm" data-acao="reimportar" title="Ler de novo o PDF da OS e escolher quais campos atualizar">Reimportar PDF</button><button class="btn btn-quiet btn-sm btn-danger" data-acao="excluir">Excluir</button></div></div>' +
+        '<div class="os-actions"><button class="btn btn-quiet btn-sm" data-acao="perguntar" title="Tirar dúvidas sobre esta OS com o Claude">Perguntar ao Claude</button><button class="btn btn-quiet btn-sm" data-acao="resumo" title="Resumo da OS para copiar (Markdown) ou imprimir em PDF">Exportar resumo</button><button class="btn btn-quiet btn-sm" data-acao="reimportar" title="Ler de novo o PDF da OS e escolher quais campos atualizar">Reimportar PDF</button><button class="btn btn-quiet btn-sm btn-danger" data-acao="excluir">Excluir</button></div></div>' +
         '<div id="hRegua"></div>' +
         '<div class="steps" role="tablist" aria-label="Passos da OS">' + PASSOS.map(([id, nome], i) =>
           '<button class="step" role="tab" id="aba_' + id + '" aria-controls="osPage" tabindex="-1" data-passo="' + id + '">' + (id === 'historico' ? '' : '<span class="n" data-num="' + (i + 1) + '"></span>') + '<span>' + nome + '</span><span class="cnt"></span></button>').join('') + '</div></div>';
@@ -487,6 +487,7 @@
       copy: { ok: cs.length > 0 && !errCopy && !semCopy, cnt: errCopy ? errCopy + ' com erro' : (semCopy ? semCopy + ' sem texto' : ''), alerta: errCopy > 0 },
       checklist: { ok: p.checklist.t > 0 && p.checklist.f === p.checklist.t, cnt: p.checklist.f + '/' + p.checklist.t },
       ativacao: (() => { const f = preChecagem(o).filter(x => x.estado === 'falta').length; return { ok: !f, cnt: f ? f + (f > 1 ? ' pendências' : ' pendência') : '' }; })(),
+      jornada: { ok: !!(o.ia && o.ia.jornada), cnt: o.ia && o.ia.jornada ? 'Claude' : '' },
       historico: {},
     };
     $('#hTitulo').innerHTML = '<span class="num">' + esc(o.number || '—') + '</span>' + esc(o.title || 'OS sem título');
@@ -507,7 +508,7 @@
   function atualizarCabecalho(o) { renderHead(o); renderSidebar(); }
 
   function renderPasso(o) {
-    const fn = { briefing: pBriefing, nomes: pNomes, queries: pQueries, copy: pCopy, checklist: pChecklist, ativacao: pAtivacao, historico: pHistorico }[rota.passo] || pBriefing;
+    const fn = { briefing: pBriefing, nomes: pNomes, queries: pQueries, jornada: pJornada, copy: pCopy, checklist: pChecklist, ativacao: pAtivacao, historico: pHistorico }[rota.passo] || pBriefing;
     $('#osPage').innerHTML = (importando && rota.view === 'os' ? blocoImportando() : '') + htmlGuiaEtapa(o, rota.passo);
     $('#osPage').setAttribute('aria-labelledby', 'aba_' + rota.passo);
     const div = document.createElement('div'); div.className = 'passo-conteudo'; $('#osPage').appendChild(div); fn(o, div);
@@ -594,6 +595,7 @@
     const abertos = ['Identificação', 'Vigência', 'Comunicação e mensuração'];
     el.innerHTML =
       '<section class="sec"><div class="sec-head"><div><h2>Diagnóstico da OS</h2><p>O que falta ou diverge no briefing, por gravidade.</p></div></div><div id="diag">' + htmlDiag(o) + '</div><div id="retorno"></div></section>' +
+      htmlLeitura(o) +
       '<section class="sec"><details class="modelo" id="modelo"><summary>Usar outra OS como modelo</summary><div id="modeloCorpo"></div></details></section>' +
       '<section class="sec"><div class="sec-head"><div><h2>Canais</h2><p>Definem as atividades, os campos da query e as regras de copy.</p></div></div>' +
       '<div class="canal-tabs" role="group" aria-label="Canais da OS">' + C.CANAIS.map(c => '<button class="canal-tab" aria-pressed="' + (o.channels || []).includes(c) + '" data-canal="' + c + '">' + esc(c) + '</button>').join('') + '</div></section>' +
@@ -615,6 +617,7 @@
     pintarRetorno();
     ligarItensDinamico(o, boxRet, () => itensRet, () => { pintarRetorno(); atualizarCabecalho(o); });
     pintarModelo(o, el);
+    ligarLeitura(o, el, () => pBriefing(o, el));
     $('#copiarNaoRec', el)?.addEventListener('click', async () => { await copiarTexto(o.naoReconhecidos.map(x => x.rotulo + ': ' + x.valor + ' (p.' + x.pagina + ')').join('\n')); toast('Lista copiada.'); });
     const reDiag = () => { $('#diag').innerHTML = htmlDiag(o); pintarRetorno(); atualizarCabecalho(o); };
     $$('[data-f]', el).forEach(inp => {
@@ -820,6 +823,10 @@
       clearTimeout(t); t = setTimeout(() => { desenhar(); atualizarCabecalho(o); }, 250);
     });
     $('#segEntry', el).addEventListener('change', () => { log(o, 'Segmentação de origem', seg.entry || 'removida'); salvar(); });
+    // Query com o Claude, para segmentos fora do padrão.
+    const iaBox = document.createElement('div'); el.appendChild(iaBox);
+    const pintarIA = () => comFoco(() => { iaBox.innerHTML = htmlQueryIA(o); ligarQueryIA(o, iaBox, pintarIA); });
+    pintarIA();
   }
 
   // ---------------------------------------------------------- passo: canais
@@ -1125,6 +1132,7 @@
     try {
       if (!window.HikeExtrator) throw new Error('o leitor de PDF não carregou (hike-extrator.js)');
       const bruto = await HikeExtrator.extrair(file, aviso);
+      const pdf64 = await paraBase64(file).catch(() => null);
       const ccs = [...new Set(C.CENTROS_CUSTO.concat(data.os.map(x => x.cost).filter(c => /^\d{2}MZBR\w{4}$/.test(c || ''))))];
       const r = HikeExtrator.mapear(bruto, { centrosCusto: ccs });
       const v = Object.assign({}, r.values); const canais = v.channels || []; delete v.channels; delete v.channel; delete v.copy;
@@ -1171,6 +1179,7 @@
       o.copyCandidatas = desc.candidatas;
       o.cortados = r.cortados || [];
       o.naoReconhecidos = r.naoReconhecidos || [];
+      if (pdf64) pdfMem[o.id] = pdf64;
       o.sources = nova ? r.sources : Object.assign({}, o.sources, Object.fromEntries((mudados || []).filter(k => r.sources[k]).map(k => [k, r.sources[k]])));
       o.comments = r.comments; o.otherChannels = r.outrosCanais; o.extractionMode = r.modo;
       Object.entries(r.segment || {}).forEach(([k, val]) => { if (tem(val) && !tem(o.segment[k])) o.segment[k] = val; });
@@ -1244,6 +1253,233 @@
     });
     d.querySelector('[data-r=fechar]').addEventListener('click', () => d.close());
     d.showModal();
+  }
+
+  // ------------------------------------------------------------- Claude (API com a chave da pessoa)
+  const IA = window.JKIA;
+  const pdfMem = {}; // PDF da OS em base64, só na memória desta aba (para o Claude ler)
+  const ctlIA = {};  // AbortController por análise em andamento
+  const brl = (v) => 'US$ ' + (v < 0.01 ? v.toFixed(4) : v.toFixed(2)).replace('.', ',');
+  async function paraBase64(arquivo) {
+    const bytes = new Uint8Array(await arquivo.arrayBuffer());
+    let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function renderIAInfo() {
+    const el = $('#iaInfo'); if (!el) return;
+    const cfg = IA.lerConfig();
+    const m = IA.MODELOS.find(x => x.id === cfg.modelo) || IA.MODELOS[0];
+    el.textContent = cfg.chave ? 'Claude ligado · ' + m.nome.split(' (')[0] + ' · ' + brl(IA.gastoDoMes()) + ' este mês' : 'Claude desligado';
+    el.classList.toggle('ligado', !!cfg.chave);
+  }
+  async function configurarClaude() {
+    const cfg = IA.lerConfig();
+    const r = await dialogo({
+      titulo: 'Claude no app',
+      corpo: '<p>As análises usam a API da Anthropic com a <b>sua</b> chave. A chave fica só neste navegador: não vai para backup, resumo nem para o repositório. Os dados da OS (inclusive o PDF, quando você pede a leitura) vão para a API da Anthropic.</p>' +
+        '<div class="f"><label for="iaChave">Chave de API</label><input id="iaChave" name="chave" type="password" autocomplete="off" spellcheck="false" placeholder="' + (cfg.chave ? 'chave salva (deixe vazio para manter)' : 'sk-ant-…') + '"><span class="hint">Crie no Console da Anthropic, de preferência num workspace com limite de gasto. Se a chave vazar, revogue no Console e crie outra.</span></div>' +
+        '<div class="f"><label for="iaModelo">Modelo</label><select id="iaModelo" name="modelo">' + IA.MODELOS.map(m => '<option value="' + m.id + '"' + (m.id === cfg.modelo ? ' selected' : '') + '>' + esc(m.nome) + ' · US$ ' + String(m.entrada).replace('.', ',') + ' / ' + String(m.saida).replace('.', ',') + ' por milhão de tokens</option>').join('') + '</select></div>' +
+        '<p class="hint">Gasto estimado neste mês, neste navegador: <b>' + brl(IA.gastoDoMes()) + '</b>. Uma leitura de OS costuma custar alguns centavos de dólar.</p>',
+      botoes: [{ valor: 'salvar', texto: 'Salvar', primario: true }].concat(cfg.chave ? [{ valor: 'remover', texto: 'Remover chave', perigo: true }] : []),
+    });
+    if (!r) return;
+    if (r.valor === 'remover') { cfg.chave = ''; IA.gravarConfig(cfg); toast('Chave removida deste navegador.'); renderIAInfo(); render(); return; }
+    const nova = String(r.campos.chave || '').trim();
+    if (nova && !IA.chaveParece(nova)) { toast('Isso não parece uma chave da Anthropic (começa com sk-ant-). Nada foi salvo.'); return; }
+    if (nova) cfg.chave = nova;
+    cfg.modelo = r.campos.modelo || cfg.modelo;
+    IA.gravarConfig(cfg); renderIAInfo(); render();
+    toast(cfg.chave ? 'Claude configurado.' : 'Escolha salva. Falta a chave de API.');
+  }
+  $('#btnClaude').addEventListener('click', configurarClaude);
+
+  // Executa uma análise, mostra o progresso em `box` e guarda o resultado em o.ia[tipo].
+  async function rodarIA(o, tipo, box, montar, normalizar, aoTerminar) {
+    if (!IA.ligado()) { configurarClaude(); return; }
+    ctlIA[o.id + tipo] = new AbortController();
+    const inicio = Date.now();
+    box.innerHTML = '<div class="ia-andamento" role="status"><span class="girando" aria-hidden="true"></span><span>O Claude está analisando… isso leva de 20 s a 2 min.</span><button type="button" class="btn btn-quiet btn-sm" data-ia-parar>Parar</button></div>';
+    box.querySelector('[data-ia-parar]').addEventListener('click', () => ctlIA[o.id + tipo]?.abort());
+    try {
+      const pedido = montar();
+      const r = await IA.chamar(Object.assign({ signal: ctlIA[o.id + tipo].signal }, pedido));
+      if (r.cortado) throw new Error('a resposta passou do tamanho máximo. Tente de novo ou peça menos.');
+      const dados = normalizar(IA.extrairJSON(r.texto));
+      o.ia = o.ia || {};
+      o.ia[tipo] = { em: agora(), modelo: r.modelo, custo: r.custo, segundos: Math.round((Date.now() - inicio) / 1000), comPdf: !!pedido.pdfBase64, dados };
+      log(o, 'Claude: ' + ({ leitura: 'leitura da OS', query: 'query', jornada: 'desenho da jornada' })[tipo], r.modelo + ' · ' + brl(r.custo) + ' · ' + o.ia[tipo].segundos + ' s');
+      salvar(); renderIAInfo();
+      aoTerminar();
+    } catch (e) {
+      box.innerHTML = '<div class="aviso-ia erro" role="alert"><p><b>' + (e.name === 'AbortError' ? 'Análise interrompida.' : 'Não deu certo.') + '</b> ' + (e.name === 'AbortError' ? '' : esc(e.message || String(e))) + '</p></div>';
+      renderIAInfo();
+    } finally { delete ctlIA[o.id + tipo]; }
+  }
+  const rodapeIA = (x) => x ? '<p class="hint ia-meta">Feito em ' + esc(dataHora(x.em)) + ' · ' + esc((IA.MODELOS.find(m => m.id === x.modelo) || { nome: x.modelo }).nome.split(' (')[0]) + (x.comPdf ? ' · com o PDF' : ' · sem o PDF') + ' · ' + esc(brl(x.custo || 0)) + '</p>' : '';
+  const semChave = () => '<p class="hint">Para usar, configure sua chave de API no botão <b>Claude</b> da barra lateral.</p>';
+  const listaIA = (titulo, xs) => xs && xs.length ? '<h4>' + esc(titulo) + '</h4><ul class="ia-lista">' + xs.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '';
+
+  // ---------- Briefing: leitura da OS
+  function htmlLeitura(o) {
+    const x = o.ia && o.ia.leitura, d = x && x.dados;
+    const temPdf = !!pdfMem[o.id];
+    let h = '<section class="sec ia-card"><div class="sec-head"><div><h2>Análise do Claude</h2><p>Lê a OS inteira, compara com o que o app extraiu e aponta campos a corrigir, copy, regras escondidas na descrição, contradições e perguntas.</p></div>' +
+      (IA.ligado() ? '<button type="button" class="btn ' + (d ? 'btn-quiet' : 'btn-primary') + '" id="iaLer">' + (d ? 'Refazer a análise' : 'Analisar a OS com o Claude') + '</button>' : '') + '</div>';
+    if (!IA.ligado()) return h + semChave() + '</section>';
+    h += '<p class="hint">' + (temPdf ? 'O PDF importado nesta aba vai junto na análise.' : 'O PDF não está nesta aba: <label class="link-arquivo">escolha o PDF da OS<input type="file" accept="application/pdf" id="iaPdf" hidden></label> para uma leitura completa, ou analise só com os dados extraídos.') + '</p><div id="iaLeituraBox"></div>';
+    if (!d) return h + '</section>';
+    h += '<div class="ia-resultado">' + (d.resumo ? '<p class="ia-resumo">' + esc(d.resumo) + '</p>' : '');
+    if (d.campos.length) {
+      h += '<h4>Campos a corrigir ou preencher</h4><div class="diff-tabela"><table><thead><tr><th scope="col">Campo</th><th scope="col">No app</th><th scope="col">Sugestão do Claude</th><th scope="col"><span class="sr-only">Ação</span></th></tr></thead><tbody>' +
+        d.campos.map((c, i) => { const igual = String(o[c.campo] ?? '').trim() === c.valor; return '<tr><th scope="row">' + esc(rotuloCampo(c.campo)) + '</th><td>' + (tem(o[c.campo]) ? esc(o[c.campo]) : '<span class="muted">vazio</span>') + '</td><td>' + esc(c.valor) + (c.motivo ? '<div class="hint">' + esc(c.motivo) + '</div>' : '') + '</td><td>' + (igual ? '<span class="tag tag-ok">aplicado</span>' : '<button type="button" class="btn btn-quiet btn-sm" data-ia-campo="' + i + '">Aplicar</button>') + '</td></tr>'; }).join('') +
+        '</tbody></table></div>';
+    }
+    const canaisCopy = Object.keys(d.copies);
+    if (canaisCopy.length) h += '<h4>Copy encontrada</h4>' + canaisCopy.map(c => '<div class="ia-copy"><div><b>' + esc(c) + '</b>' + Object.entries(d.copies[c]).map(([k, v]) => '<div><span class="hint">' + esc(k) + ':</span> ' + esc(v) + '</div>').join('') + '</div><button type="button" class="btn btn-quiet btn-sm" data-ia-copy="' + esc(c) + '">Usar como copy de ' + esc(c) + '</button></div>').join('');
+    h += listaIA('Regras que afetam query e jornada', d.regras) + listaIA('Instruções para quem constrói', d.instrucoes) + listaIA('Contradições na OS', d.contradicoes) + listaIA('Perguntas ao solicitante ou ao DBM', d.perguntas);
+    if (d.datas && (d.datas.inicio || d.datas.fim || d.datas.envio)) h += '<h4>Datas</h4><p>' + esc(['Início: ' + (d.datas.inicio || '—'), 'Fim: ' + (d.datas.fim || '—'), 'Envio: ' + (d.datas.envio || '—')].join(' · ')) + '</p>';
+    return h + rodapeIA(x) + '</div></section>';
+  }
+  function ligarLeitura(o, el, redesenhar) {
+    const box = $('#iaLeituraBox', el);
+    $('#iaPdf', el)?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; pdfMem[o.id] = await paraBase64(f); toast('PDF pronto para a análise.'); redesenhar(); });
+    $('#iaLer', el)?.addEventListener('click', () => rodarIA(o, 'leitura', box,
+      () => ({ pedido: IA.pedidoLeitura(o, !!pdfMem[o.id]), pdfBase64: pdfMem[o.id] }), IA.normalizarLeitura, redesenhar));
+    $$('[data-ia-campo]', el).forEach(b => b.addEventListener('click', () => {
+      const c = o.ia.leitura.dados.campos[+b.dataset.iaCampo];
+      o[c.campo] = c.valor; (o.editados = o.editados || {})[c.campo] = true;
+      log(o, 'Campo corrigido pelo Claude', rotuloCampo(c.campo)); salvar(); redesenhar(); atualizarCabecalho(o);
+    }));
+    $$('[data-ia-copy]', el).forEach(b => b.addEventListener('click', () => {
+      const c = b.dataset.iaCopy;
+      o.copies[c] = Object.assign({}, o.copies[c] || {}, o.ia.leitura.dados.copies[c]);
+      if (!o.channels.includes(c)) o.channels = C.CANAIS.filter(x => x === c || o.channels.includes(x));
+      log(o, 'Copy aplicada pelo Claude', c); salvar(); toast('Copy de ' + c + ' aplicada. Confira no passo Canais.'); redesenhar(); atualizarCabecalho(o);
+    }));
+  }
+
+  // ---------- Segmento e queries: query com o Claude
+  function htmlQueryIA(o) {
+    const x = o.ia && o.ia.query, d = x && x.dados, e = (o.ia && o.ia.entradaQuery) || {};
+    let h = '<section class="sec ia-card"><div class="sec-head"><div><h2>Query com o Claude</h2><p>Para segmentos fora do padrão: o Claude usa as colunas reais da DE de entrada, o comentário do DBM e as regras da OS (flags, CAST, ENT., DDDs, exclusões).</p></div></div>';
+    if (!IA.ligado()) return h + semChave() + '</section>';
+    h += '<div class="grid">' +
+      '<div class="f largo"><label for="iaEntrada">Nome real da DE de entrada</label><input id="iaEntrada" class="mono" spellcheck="false" value="' + esc(e.nomeEntrada || o.segment.entry || '') + '" placeholder="Copie das propriedades da DE (pode ter um sufixo do Data Cloud)"></div>' +
+      '<div class="f"><label class="chk-inline"><input type="checkbox" id="iaShared"' + (e.compartilhada === false ? '' : ' checked') + '> Está em Shared Data Extensions (usa ENT.)</label></div>' +
+      '<div class="f largo"><label for="iaColunas">Colunas da DE de entrada</label><textarea id="iaColunas" class="mono" rows="6" spellcheck="false" placeholder="Cole a aba Fields: nome, tipo e tamanho de cada coluna">' + esc(e.colunas || '') + '</textarea></div>' +
+      '<div class="f largo"><label for="iaAmostra">Amostra de valores (opcional)</label><textarea id="iaAmostra" class="mono" rows="3" spellcheck="false" placeholder="3 ou 4 linhas, com telefones mascarados (ex.: 55119****2342)">' + esc(e.amostra || '') + '</textarea><span class="hint">Não cole dados reais de clientes: mascare telefones e ids.</span></div>' +
+      '<div class="f largo"><label for="iaObs">Observações (opcional)</label><textarea id="iaObs" rows="2" placeholder="Ex.: o DBM confirmou que o filtro de CAP é FLG_DENTRO_CAP = 1">' + esc(e.observacoes || '') + '</textarea></div>' +
+      '</div><div class="acoes-ia"><button type="button" class="btn ' + (d ? 'btn-quiet' : 'btn-primary') + '" id="iaQuery">' + (d ? 'Refazer a query' : 'Montar a query com o Claude') + '</button></div><div id="iaQueryBox"></div>';
+    if (!d) return h + '</section>';
+    h += '<div class="ia-resultado">' +
+      (d.avisos.length ? '<div class="aviso-ia"><b>Conferência automática</b><ul class="ia-lista">' + d.avisos.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul></div>' : '') +
+      '<div class="copy-list" id="iaQueryItens"></div>' +
+      (d.camposDE.length ? '<h4>Campos da DE de disparo e de histórico</h4><div class="diff-tabela"><table><thead><tr><th scope="col">Campo</th><th scope="col">Tipo</th><th scope="col">Tamanho</th><th scope="col">Chave</th><th scope="col">Origem</th></tr></thead><tbody>' +
+        d.camposDE.map(c => '<tr><th scope="row" class="mono">' + esc(c.nome) + '</th><td>' + esc(c.tipo) + '</td><td>' + esc(c.tamanho) + '</td><td>' + (c.pk ? 'sim' : '') + '</td><td class="mono">' + esc(c.origem) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
+      (d.filtros.length ? '<h4>Filtros aplicados</h4><ul class="ia-lista">' + d.filtros.map(f => '<li><b>' + esc(f.regra) + '</b>' + (f.sql ? ' <code>' + esc(f.sql) + '</code>' : '') + (f.fonte ? ' <span class="hint">(' + esc(f.fonte) + ')</span>' : '') + '</li>').join('') + '</ul>' : '') +
+      listaIA('Confirmar antes de rodar', d.pendencias) + listaIA('Perguntas ao DBM ou ao solicitante', d.perguntas) + rodapeIA(x) + '</div>';
+    return h + '</section>';
+  }
+  function itensQueryIA(o) {
+    const d = o.ia && o.ia.query && o.ia.query.dados; if (!d) return [];
+    return [['ia_q_disparo', d.disparo], ['ia_q_historico', d.historico]].filter(([, q]) => tem(q.sql)).map(([id, q]) => ({
+      id, nome: (id === 'ia_q_disparo' ? 'Query de disparo (Claude)' : 'Query de histórico (Claude)') + (q.nome ? ' · ' + q.nome : ''), valor: q.sql, codigo: true,
+      dica: 'Target: ' + (q.target || '—') + ' · Data Action: ' + (q.acao || '—'),
+    }));
+  }
+  function ligarQueryIA(o, el, redesenhar) {
+    const box = $('#iaQueryBox', el); if (!box) return;
+    const lerEntrada = () => {
+      o.ia = o.ia || {};
+      o.ia.entradaQuery = { nomeEntrada: $('#iaEntrada', el).value.trim(), compartilhada: $('#iaShared', el).checked, colunas: $('#iaColunas', el).value, amostra: $('#iaAmostra', el).value, observacoes: $('#iaObs', el).value };
+      return o.ia.entradaQuery;
+    };
+    ['#iaEntrada', '#iaColunas', '#iaAmostra', '#iaObs'].forEach(s => $(s, el)?.addEventListener('input', () => { lerEntrada(); salvar({ digitando: true }); }));
+    $('#iaShared', el)?.addEventListener('change', () => { lerEntrada(); salvar(); });
+    $('#iaQuery', el)?.addEventListener('click', () => { const e = lerEntrada(); rodarIA(o, 'query', box, () => ({ pedido: IA.pedidoQuery(o, e) }), IA.normalizarQuery, redesenhar); });
+    const lista = $('#iaQueryItens', el);
+    if (lista) {
+      const pintar = () => { lista.innerHTML = itensQueryIA(o).map(i => htmlItem(o, i, '✦', true)).join(''); };
+      pintar();
+      ligarItensDinamico(o, lista, () => itensQueryIA(o), () => { pintar(); atualizarCabecalho(o); });
+    }
+  }
+
+  // ---------- Jornada: desenho
+  function htmlNo(n) {
+    if (n.tipo === 'split') return '<div class="j-no j-split"><div class="j-rot">Decision Split</div><b>' + esc(n.nome || 'Split') + '</b>' + (n.campo ? '<div class="hint">' + esc(n.campo) + '</div>' : '') +
+      '<div class="j-caminhos">' + n.caminhos.map(c => '<div class="j-caminho"><div class="j-cond"><b>' + esc(c.rotulo || 'Caminho') + '</b>' + (c.condicao ? ' <span class="hint">' + esc(c.condicao) + '</span>' : '') + '</div>' + htmlFluxo(c.fluxo) + '</div>').join('') + '</div></div>';
+    if (n.tipo === 'envio') return '<div class="j-no j-envio"><div class="j-rot">' + esc(n.canal || 'Envio') + '</div><code>' + esc(n.atividade || '') + '</code>' + (n.detalhe ? '<div class="hint">' + esc(n.detalhe) + '</div>' : '') + '</div>';
+    if (n.tipo === 'espera') return '<div class="j-no j-espera"><div class="j-rot">Espera</div>' + esc(n.detalhe || '') + '</div>';
+    return '<div class="j-no j-saida"><div class="j-rot">Saída</div>' + esc(n.detalhe || 'Exit') + '</div>';
+  }
+  const htmlFluxo = (fluxo) => '<div class="j-fluxo">' + (fluxo || []).map(htmlNo).join('<div class="j-seta" aria-hidden="true">↓</div>') + '</div>';
+  function pJornada(o, el) {
+    const x = o.ia && o.ia.jornada;
+    const d = x ? x.dados : IA.jornadaPadrao(o);
+    const e = d.entrada;
+    const desenhar = () => pJornada(o, el);
+    el.innerHTML = '<section class="sec"><div class="sec-head"><div><h2>Desenho da jornada</h2><p>' + (x ? 'Desenho feito pelo Claude a partir da OS, dos nomes e da query.' : 'Rascunho automático pelos canais da OS. Peça ao Claude para incluir as regras da OS (splits, exclusões, horários).') + '</p></div>' +
+      (IA.ligado() ? '<button type="button" class="btn ' + (x ? 'btn-quiet' : 'btn-primary') + '" id="iaJornada">' + (x ? 'Refazer com o Claude' : 'Desenhar com o Claude') + '</button>' : '') + '</div>' +
+      (IA.ligado() ? '' : semChave()) + '<div id="iaJornadaBox"></div>' +
+      '<div class="j-desenho"><div class="j-no j-entrada"><div class="j-rot">Entrada</div><b>' + esc(e.fonte || '—') + '</b>' +
+      '<div class="hint">' + esc([e.agendamento, e.frequencia && 'Frequência: ' + e.frequencia, e.horario && 'Horário: ' + e.horario, (e.inicio || e.fim) && 'Vigência: ' + (e.inicio || '?') + ' a ' + (e.fim || '?'), e.reentrada && 'Reentrada: ' + e.reentrada].filter(Boolean).join(' · ')) + '</div></div>' +
+      '<div class="j-seta" aria-hidden="true">↓</div>' + htmlFluxo(d.fluxo) + '</div></section>' +
+      (d.automacao.length ? '<section class="sec"><h2>Automação</h2><ol class="ia-lista">' + d.automacao.map(a => '<li><code>' + esc(a.atividade) + '</code> · ' + esc(a.o_que_faz) + '</li>').join('') + '</ol></section>' : '') +
+      (d.configuracao.length || d.riscos.length ? '<section class="sec">' + (d.configuracao.length ? '<h2>Como configurar</h2><ol class="ia-lista">' + d.configuracao.map(t => '<li>' + esc(t) + '</li>').join('') + '</ol>' : '') + listaIA('Riscos e cuidados', d.riscos) + '</section>' : '') +
+      (x ? '<section class="sec">' + rodapeIA(x) + '</section>' : '');
+    $('#iaJornada', el)?.addEventListener('click', () => rodarIA(o, 'jornada', $('#iaJornadaBox', el), () => ({ pedido: IA.pedidoJornada(o) }), IA.normalizarJornada, desenhar));
+  }
+
+  // ---------- Dúvidas: conversa por OS
+  function abrirConversa(o) {
+    if (!IA.ligado()) { configurarClaude(); return; }
+    o.ia = o.ia || {}; o.ia.conversa = o.ia.conversa || [];
+    const d = document.createElement('dialog');
+    d.className = 'dlg dlg-largo dlg-conversa';
+    d.innerHTML = '<div class="dlg-conteudo"><h2>Perguntar ao Claude · OS ' + esc(o.number || '') + '</h2>' +
+      '<p class="hint">O Claude já recebe a OS, os nomes, a query e as regras do processo' + (pdfMem[o.id] ? ', e o PDF desta aba' : '') + '. Cada pergunta custa alguns centavos de dólar.</p>' +
+      '<div class="conversa" id="cvLista" aria-live="polite"></div>' +
+      '<form id="cvForm" class="cv-form"><label class="sr-only" for="cvTexto">Sua pergunta</label><textarea id="cvTexto" rows="3" placeholder="Ex.: como configuro o split pela flag FLG_RCS_HABILITADO?"></textarea>' +
+      '<div class="dlg-acoes"><button type="button" class="btn btn-quiet" id="cvLimpar">Limpar conversa</button><button type="button" class="btn btn-quiet" id="cvFechar">Fechar</button><button type="submit" class="btn btn-primary" id="cvEnviar">Enviar</button></div></form></div>';
+    document.body.appendChild(d);
+    const listaEl = d.querySelector('#cvLista');
+    const bolha = (t) => '<div class="cv-msg cv-' + t.role + '"><div class="cv-quem">' + (t.role === 'user' ? 'Você' : 'Claude') + '</div><div class="cv-texto"></div></div>';
+    const pintar = () => {
+      listaEl.innerHTML = o.ia.conversa.length ? o.ia.conversa.map(bolha).join('') : '<p class="hint">Pergunte sobre configuração, query, regras da OS ou o próximo passo.</p>';
+      $$('.cv-texto', listaEl).forEach((n, i) => { n.textContent = o.ia.conversa[i].content; });
+      listaEl.scrollTop = listaEl.scrollHeight;
+    };
+    pintar();
+    let ctl = null;
+    d.querySelector('#cvFechar').addEventListener('click', () => { ctl?.abort(); d.close(); });
+    d.addEventListener('close', () => { ctl?.abort(); d.remove(); });
+    d.querySelector('#cvLimpar').addEventListener('click', () => { o.ia.conversa = []; salvar(); pintar(); });
+    d.querySelector('#cvForm').addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const t = d.querySelector('#cvTexto'); const pergunta = t.value.trim(); if (!pergunta) return;
+      t.value = '';
+      o.ia.conversa.push({ role: 'user', content: pergunta });
+      o.ia.conversa = o.ia.conversa.slice(-20);
+      pintar();
+      listaEl.insertAdjacentHTML('beforeend', bolha({ role: 'assistant' }));
+      const alvo = $$('.cv-texto', listaEl).pop(); alvo.textContent = 'Pensando…';
+      const enviar = d.querySelector('#cvEnviar'); enviar.disabled = true;
+      ctl = new AbortController();
+      try {
+        // O primeiro turno leva o contexto da OS; a conversa guardada vem depois.
+        const turnos = [{ role: 'user', content: IA.conversaInicial(o) }, { role: 'assistant', content: 'Entendido. Pode perguntar.' }].concat(o.ia.conversa);
+        const r = await IA.chamar({ turnos, pdfBase64: pdfMem[o.id], stream: true, maxTokens: 4000, signal: ctl.signal, aoEscrever: (txt) => { alvo.textContent = txt; listaEl.scrollTop = listaEl.scrollHeight; } });
+        o.ia.conversa.push({ role: 'assistant', content: r.texto + (r.cortado ? '\n\n(resposta cortada no tamanho máximo)' : '') });
+        log(o, 'Claude: pergunta', r.modelo + ' · ' + brl(r.custo)); salvar(); renderIAInfo();
+      } catch (e) {
+        o.ia.conversa.pop();
+        alvo.textContent = e.name === 'AbortError' ? 'Pergunta cancelada.' : 'Não deu certo: ' + (e.message || e);
+        t.value = pergunta;
+      } finally { enviar.disabled = false; ctl = null; }
+    });
+    d.showModal();
+    d.querySelector('#cvTexto').focus();
   }
 
   // ------------------------------------------------------------- diálogos
@@ -1373,6 +1609,7 @@
         if (o) excluirOS(o);
         break;
       case 'resumo': if (o) abrirResumo(o); break;
+      case 'perguntar': if (o) abrirConversa(o); break;
       case 'backup-agora': baixarBackupCompleto(); try { localStorage.setItem(BACKUP_KEY, agora()); } catch (e) { /* cheio */ } renderBackupInfo(); break;
       case 'recarregar': location.reload(); break;
       case 'manter-minha': sync.conflitos.forEach(id => sync.forcar.add(id)); salvarAgora(); break;
@@ -1406,6 +1643,7 @@
   salvarAgora(); // grava o que a migração normalizou
   renderLinks(false);
   renderBackupInfo();
+  renderIAInfo();
   $('#versaoRegras').textContent = 'Regras ' + C.RULES_VERSION + ' · revisadas em ' + C.RULES_REVIEWED_AT.split('-').reverse().join('/');
   render();
 })();

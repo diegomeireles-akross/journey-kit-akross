@@ -4,6 +4,17 @@ Mudanças de regra de negócio (taxonomias, shortcodes, limites de copy, formato
 
 ## Não publicado
 
+### Claude no app (API com a chave da pessoa)
+- Botão **Claude** na barra lateral: chave de API e modelo (Sonnet 5.5 por padrão; Opus 5.5 e Haiku 5.5 opcionais), guardados só em `localStorage` (`akross_claude`), fora de backup e resumo. Gasto estimado do mês na barra lateral.
+- Briefing: "Análise do Claude" lê o PDF inteiro e devolve resumo, campos a corrigir (com "Aplicar"), copy, regras, contradições e perguntas.
+- Segmento e queries: "Query com o Claude" usa o nome real da DE de entrada, as colunas com tipos e a amostra; devolve queries copiáveis, campos e tipos das DEs, filtros e pendências, com conferência automática (apelidos, Decimal 38, chave primária, só SELECT).
+- Passo novo **Jornada**: desenho com entrada, automação, splits, envios e saídas (rascunho automático sem o Claude; desenho do Claude com passo a passo e riscos).
+- "Perguntar ao Claude" no topo da OS: conversa por OS, com o contexto da OS e das regras, guardada na OS.
+- `conhecimento.js` reúne as regras do processo enviadas em todo pedido; `ia.js` monta pedidos, valida respostas e calcula o custo.
+- CSP passa a permitir `connect-src https://api.anthropic.com`. Sem chave configurada, o app continua sem nenhuma requisição externa.
+- O resumo da OS inclui as queries do Claude, quando existem.
+- Nenhuma regra de negócio dos geradores mudou.
+
 ### Fase 5 — extrator de PDF
 - Memória: o PDF é lido página a página (renderiza, acha a grade, lê as células e libera canvas e tons de cinza antes da próxima). A decisão entre camada de texto e OCR vem de uma passada barata pelo texto de todas as páginas.
 - OCR com 1 a 3 leitores do Tesseract em paralelo (scheduler), conforme os núcleos da máquina; se faltar memória para os extras, segue com os que subiram. Medição na OS 106990 (3 páginas, máquina de 2 núcleos): antes 41,4 s; com 1 leitor 35,1 s; com 2 leitores 28,4 s; com 3 leitores 30,4 s. Tempo e número de leitores ficam no histórico da OS.

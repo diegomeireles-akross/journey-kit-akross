@@ -1,12 +1,13 @@
 # Jornadas Akross
 
 Ficha de construção de jornadas no Salesforce Marketing Cloud (Claro / Martech) a partir da OS do Hike.
-Cada OS percorre seis passos: **Briefing → Nomes → Segmento e queries → Canais → Checklist → Ativação**, mais o Histórico.
+Cada OS percorre sete passos: **Briefing → Nomes → Segmento e queries → Jornada → Canais → Checklist → Ativação**, mais o Histórico.
 
 ## Como usar
 
 Abra o `index.html` no Chrome ou no Edge, direto do disco ou pela página publicada. Não há servidor, instalação nem build.
-O app não faz nenhuma requisição para fora, nem para ler PDF por OCR (veja "Sem requisições externas").
+O app não faz nenhuma requisição para fora, nem para ler PDF por OCR (veja "Sem requisições externas"). A única exceção é opcional:
+as análises do Claude, que chamam a API da Anthropic com a sua chave (veja "Claude no app").
 
 1. **Importe o PDF da OS**: arraste o arquivo para a página ou use "Importar PDF do Hike". No Hike, prefira
    Imprimir › Salvar como PDF do Chrome, que mantém o texto e evita o OCR.
@@ -31,6 +32,31 @@ campo a campo e preserva o que você editou à mão.
 A tela inicial é a **sua fila**: cada OS aparece com o próximo passo concreto, separada entre "agir agora" e "aguardando outra
 área", com ordenação por coluna, aviso de vigência vencida ou terminando e o filtro "Só em andamento". Excluir uma OS mostra
 "Desfazer" por 8 segundos.
+
+## Claude no app
+
+Com a sua chave de API da Anthropic, o app pede ao Claude quatro análises. Sem chave, tudo o mais funciona como antes.
+
+- **Ler a OS** (Briefing › Análise do Claude): lê o PDF inteiro, compara com o que o app extraiu e devolve resumo, campos a
+  corrigir (com "Aplicar"), copy encontrada (com "Usar como copy"), regras escondidas na descrição, contradições e perguntas.
+- **Montar a query** (Segmento e queries › Query com o Claude): para segmentos fora do padrão. Use o nome real da DE de entrada,
+  as colunas com tipos copiadas da aba Fields e, se quiser, uma amostra mascarada. O Claude devolve as queries de disparo e
+  histórico (copiáveis, com ✓), os campos e tipos das DEs, os filtros e o que confirmar. O app confere a resposta: apelidos fora
+  da lista de campos, Decimal 38 na DE de destino, falta de chave primária e comandos que não são SELECT.
+- **Desenhar a jornada** (passo Jornada): entrada, automação, splits, envios e saídas desenhados, com passo a passo e riscos.
+  Sem o Claude, o passo mostra um rascunho a partir dos canais da OS.
+- **Perguntar ao Claude** (topo da OS): conversa que já conhece a OS, os nomes, a query e as regras do processo.
+
+Configuração: botão **Claude** na barra lateral. Cole a chave (crie no Console da Anthropic, de preferência num workspace com
+limite de gasto) e escolha o modelo; o padrão é Sonnet 5.5. A chave fica só no `localStorage` deste navegador, em
+`akross_claude`: não entra em backup, resumo, código nem repositório. Se ela vazar, revogue no Console e crie outra.
+
+Custo: cada análise mostra o modelo, o tempo e o custo estimado, e a barra lateral soma o gasto do mês neste navegador. As regras e
+o PDF vão com cache de prompt, então perguntas seguidas sobre a mesma OS custam menos. Os resultados ficam salvos na OS e só são
+refeitos quando você pede.
+
+O que vai para a API: os dados da OS, o PDF (só quando você pede a leitura e ele está aberto nesta aba) e o que você colar nos
+campos. Não cole dados reais de clientes: mascare telefones e ids. As regras que o Claude segue estão em `conhecimento.js`.
 
 ## Dados, backup e várias abas
 
@@ -64,6 +90,8 @@ fixo oferece "Baixar backup agora".
 | `regras.js` | Regras puras: checklist, validação de copy (inclui SMS), campos e queries da OS |
 | `dados.js` | Migração, gravação entre abas, mescla, anonimização, cifragem do backup e diff da reimportação |
 | `resumo.js` | Resumo da OS em Markdown e HTML para impressão |
+| `conhecimento.js` | Regras do processo que vão em todo pedido ao Claude (edite quando o processo mudar) |
+| `ia.js` | Claude no app: pedidos, leitura e conferência das respostas, custo e chamada à API |
 | `app.js` | Interface, rotas e estado |
 | `vendor/` | Bibliotecas e fontes de terceiros (versões, hashes e licenças em `MANIFESTO.json` e `LICENCAS.md`) |
 | `tools/atualizar-vendor.js` | Regera `./vendor` a partir de versões fixadas |
@@ -81,7 +109,7 @@ gravação entre abas, backup, resumo, contraste dos tokens de cor e o escape do
 
 ## Sem requisições externas
 
-Tudo vem de `./vendor`: pdf.js, Tesseract.js com o núcleo WebAssembly e o modelo de português, PptxGenJS e as fontes IBM Plex.
+Fora a API do Claude (só com chave configurada e só quando você pede uma análise), tudo vem de `./vendor`: pdf.js, Tesseract.js com o núcleo WebAssembly e o modelo de português, PptxGenJS e as fontes IBM Plex.
 Aberto por `file://`, o navegador bloqueia `fetch`, `Worker` e fontes de arquivos locais; por isso o worker e o núcleo do OCR, o
 modelo `por` e as fontes estão embutidos em arquivos `.js` e `.css`, que o navegador aceita. A CSP do `index.html` só permite
 scripts do próprio app (`'self'`), workers `blob:` e WebAssembly.
@@ -90,7 +118,8 @@ Para conferir:
 
 1. Abra o DevTools (F12) na aba **Network**, marque **Disable cache** e recarregue.
 2. Importe um PDF com camada de texto e outro escaneado (OCR), gere o PPT e baixe um backup.
-3. Filtre por `-file: -blob: -data:` (ou ordene pela coluna Domain): não deve aparecer nenhuma linha `http`/`https`.
+3. Filtre por `-file: -blob: -data:` (ou ordene pela coluna Domain): não deve aparecer nenhuma linha `http`/`https`, salvo
+   `api.anthropic.com` quando você pediu uma análise do Claude.
 4. Na aba **Console**, não deve haver erros de "Content Security Policy".
 
 O único erro esperado no console é `conteudo.local.js` não encontrado, quando o arquivo opcional não existe.

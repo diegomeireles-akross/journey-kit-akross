@@ -8,6 +8,8 @@ require('../regras.js');
 require('../hike-extrator.js');
 require('../dados.js');
 require('../resumo.js');
+require('../conhecimento.js');
+require('../ia.js');
 
 const C = globalThis.JKConteudo, G = globalThis.JKGeradores, R = globalThis.JKRegras, H = globalThis.HikeExtrator;
 

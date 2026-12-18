@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jornadas Akross</title>
-<!-- Nada é carregado de fora: scripts, worker do OCR, modelo de português e fontes vêm de ./vendor.
+<!-- Nada é carregado de fora (a única exceção é a API do Claude, quando a pessoa configura a chave): scripts, worker do OCR, modelo de português e fontes vêm de ./vendor.
      blob: é o worker do OCR montado em bibliotecas.js; 'wasm-unsafe-eval' é o núcleo WebAssembly do Tesseract.
+     https://api.anthropic.com: análises do Claude com a chave da própria pessoa (só quando ela configura).
      style 'unsafe-inline': a interface usa atributos style em alguns elementos (sem impacto em execução de script). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data: https://api.anthropic.com; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="vendor/fontes.css">
 <link rel="stylesheet" href="app.css">
 <script src="tema.js"></script>
@@ -31,9 +32,11 @@
       <div class="side-tools">
         <button class="icon-btn" id="btnBackup" title="Baixar backup (JSON)">Backup</button>
         <button class="icon-btn" id="btnRestaurar" title="Restaurar backup (JSON)">Restaurar</button>
+        <button class="icon-btn" id="btnClaude" title="Configurar o Claude (chave de API e modelo)">Claude</button>
         <button class="icon-btn" id="btnLimpar" title="Apagar deste navegador as OS encerradas há muito tempo">Limpar</button>
         <button class="icon-btn" id="btnTema" title="Alternar tema claro/escuro">Tema</button>
       </div>
+      <span class="ia-info" id="iaInfo"></span>
       <span class="backup-info" id="backupInfo"></span>
       <span class="versao-regras" id="versaoRegras"></span>
     </div>
@@ -58,6 +61,8 @@
 <script src="regras.js"></script>
 <script src="dados.js"></script>
 <script src="resumo.js"></script>
+<script src="conhecimento.js"></script>
+<script src="ia.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
