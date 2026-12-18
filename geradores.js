@@ -148,6 +148,9 @@
     const pj = /jur[ií]dica|\bpj\b|cnpj|pme/i.test(ctx.tipoPessoa || '');
     const escolhas = ctx.escolhas || {};
     const entrega = chave(ctx.colunasEntregues);
+    // Campos reais do segmento (colados do Marketing Cloud): conferência exata, sem diferenciar maiúsculas.
+    const reais = ctx.camposReais && ctx.camposReais.length ? new Set(ctx.camposReais.map(x => String(x).toLowerCase())) : null;
+    const noSegmento = (expr) => { if (!reais) return null; const o = colunaOrigem(expr); return /^getdate\(\)$/i.test(o) ? null : reais.has(o.toLowerCase()); };
     const lista = CAMPOS.map(c => {
       const padrao = c.grupo === 'obrigatorio' || (c.grupo === 'padrao' && (c.canais ? c.canais.some(x => cs.includes(x)) : (c.pj ? pj : true)));
       const doCanal = !c.canais || c.canais.some(x => cs.includes(x));
@@ -156,6 +159,7 @@
         padrao, doCanal,
         marcado: c.grupo === 'obrigatorio' ? true : (c.id in escolhas ? !!escolhas[c.id] : padrao),
         naEntrega: entrega ? nomes.some(n => entrega.includes(chave(n))) : null,
+        noSegmento: noSegmento(c.expr),
       });
     });
     (ctx.personalizados || []).forEach(nome => {
@@ -163,7 +167,7 @@
       if (!expr) return;
       const id = 'custom:' + expr;
       lista.push({ id, expr, grupo: 'personalizado', secao: 'Adicionados por você', desc: 'Coluna informada manualmente.', padrao: true, doCanal: true,
-        marcado: id in escolhas ? !!escolhas[id] : true, naEntrega: entrega ? entrega.includes(chave(colunaOrigem(expr))) : null });
+        marcado: id in escolhas ? !!escolhas[id] : true, naEntrega: entrega ? entrega.includes(chave(colunaOrigem(expr))) : null, noSegmento: noSegmento(expr) });
     });
     return lista;
   }
@@ -226,7 +230,23 @@
     return { disparo: sql, historico, avisos, colunas: select };
   }
 
+  // Lê a lista de campos colada do Marketing Cloud (aba Fields da DE, uma linha por campo, colunas separadas por Tab)
+  // ou uma lista simples separada por vírgula, ponto e vírgula ou quebra de linha.
+  function lerCamposColados(texto) {
+    const t = String(texto || '').trim();
+    if (!t) return [];
+    const linhas = t.includes('\n') ? t.split(/\r?\n/) : t.split(/[,;]+/);
+    const ignorar = /^(name|field name|nome|campo|data type|tipo)$/i;
+    const vistos = new Set(), out = [];
+    linhas.forEach(l => {
+      const c = l.split('\t')[0].trim().replace(/^\[|\]$/g, '');
+      if (!c || ignorar.test(c) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(c)) return;
+      const k = c.toLowerCase(); if (vistos.has(k)) return; vistos.add(k); out.push(c);
+    });
+    return out;
+  }
+
   function nomeSaida(expr) { const m = String(expr).match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i); return m ? m[1] : colunaOrigem(expr); }
 
-  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, nomeSaida };
+  global.JKGeradores = { base, taxonomias, queries, sugerirTop, limparEntrada, campos, CAMPOS, SUFIXO, nomeSaida, lerCamposColados, colunaOrigem };
 })(typeof window !== 'undefined' ? window : globalThis);

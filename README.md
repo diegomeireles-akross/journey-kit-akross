@@ -17,6 +17,14 @@ Abra o `index.html` no Chrome ou no Edge, ou acesse a página publicada. Não h�
 5. **Canais**: escolha o tipo de atividade (nativa ou Custom), valide a copy (limites, acentos, sintaxe e existência das variáveis),
    siga o passo a passo de configuração e copie os trechos obrigatórios do e-mail (tracking e footer).
 6. **Checklist**: acompanhe a construção, o teste e a ativação, com notas por item.
+7. **Ativação**: confira a pré-checagem (o que o DBM e o SMIT validam), anexe os prints dos testes, ajuste o checklist final
+   e baixe o **Checklist de Ativação em PPT**, no mesmo modelo do Drive. Os e-mails ao solicitante e ao SMIT e o agendamento
+   da automação saem prontos para copiar. O gerador de PPT (PptxGenJS) só é carregado quando você clica para gerar.
+
+A tela inicial é a **sua fila**: cada OS aparece com o próximo passo concreto, separada entre "agir agora" e "aguardando outra
+área". Cada OS mostra também o que fazer na etapa atual do Hike, avisa quando um passo depende de outra etapa e gera o texto de
+retorno ao solicitante a partir do diagnóstico. Uma OS anterior pode servir de modelo, e o passo de queries confere os campos
+marcados com a lista real de campos do segmento colada do Marketing Cloud.
 
 Os dados ficam no armazenamento local do navegador. Use **Backup** para baixar um JSON e **Restaurar** para recuperá-lo.
 

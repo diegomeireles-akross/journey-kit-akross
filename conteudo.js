@@ -255,5 +255,41 @@
     ['Portal Martech: Journey Builder e Custom Activity', 'https://corpclarobr.sharepoint.com/sites/PortalMartech/SitePages/Journey%20Builder%20e%20Custom%20Activity.aspx'],
   ];
 
-  global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS };
+  // O que fazer em cada etapa do Hike. fase: revisar | aguardar | preparar | construir | testar | ativar | encerrada.
+  // espera: passos do app que ainda dependem de outra etapa (ids das rotas).
+  const GUIA_ETAPA = {
+    'Escrevendo Requisito Funcional': { fase: 'revisar', agora: 'Revise o briefing e mande as lacunas ao solicitante. É a única etapa em que o requisito ainda pode ser editado no Hike.', espera: ['nomes', 'queries'], motivo: 'A taxonomia ainda pode mudar e o segmento não existe.' },
+    'Aprovação Time Produto': { fase: 'aguardar', agora: 'Aguarde a aprovação do time de produto. Use o tempo para revisar a copy e o desenho com o solicitante.', espera: ['nomes', 'queries'], motivo: 'A taxonomia ainda pode mudar e o segmento não existe.' },
+    'Aprovação GOV Martech': { fase: 'aguardar', agora: 'Aguarde a Governança Martech: ela pode definir outra plataforma (SAS ou mídia paga).', espera: ['nomes', 'queries'], motivo: 'A plataforma ainda não está confirmada.' },
+    'Debriefing Responsável Fábrica': { fase: 'preparar', agora: 'Tire as dúvidas no debriefing: confirme canais, tipo de atividade, colunas de personalização e se o centro de custo já tem credencial.', espera: ['queries'], motivo: 'O segmento ainda não foi criado.' },
+    'Refinamento Data Cloud': { fase: 'construir', agora: 'Pode criar a jornada, as atividades e as DEs com os nomes. A query espera o segmento.', espera: ['queries'], motivo: 'O segmento ainda não foi criado.' },
+    'Aguardando Dados': { fase: 'construir', agora: 'Há dependência de dados para o segmento. Adiante jornada, atividades e copy e registre no histórico o prazo informado.', espera: ['queries'], motivo: 'O segmento depende de uma fonte de dados.' },
+    'Criando Segmento Data Cloud': { fase: 'construir', agora: 'Adiante jornada, atividades e copy. Quando o DBM comentar a entrega, informe o segmento e gere as queries.', espera: ['queries'], motivo: 'O segmento está sendo criado.' },
+    'Liberação de Credenciais': { fase: 'construir', agora: 'As Custom Activities esperam a credencial do centro de custo. Atividades nativas, DEs e queries podem ser construídas.', espera: [], motivo: '' },
+    'Campanha em Desenvolvimento': { fase: 'construir', agora: 'Construa: DEs, queries, automação em rascunho, jornada e atividades. Depois, a jornada _test.', espera: [], motivo: '' },
+    'Aguardando Comunicação': { fase: 'aguardar', agora: 'Faltam peças do negócio (HTML, textos, imagens). Registre no histórico o que falta e siga com o resto da construção.', espera: [], motivo: '' },
+    'Homologação': { fase: 'testar', agora: 'Rode a jornada _test com a seed list, colete os prints e peça a aprovação formal do solicitante.', espera: [], motivo: '' },
+    'Entrega / Solicitação de Ativação': { fase: 'ativar', agora: 'Use o passo Ativação: confira a pré-checagem, gere o PPT do checklist e envie o pedido ao SMIT.', espera: [], motivo: '' },
+    'Produção': { fase: 'ativar', agora: 'Com a confirmação do SMIT, agende a automação (03:45, Weekdays, End Date da OS) e ative.', espera: [], motivo: '' },
+    'Ativação Nova Versão / Finalização': { fase: 'encerrada', agora: 'Jornada em produção. Para uma nova versão, use o sufixo _V2 depois do centro de custo.', espera: [], motivo: '' },
+    'Pausada': { fase: 'aguardar', agora: 'OS pausada. Registre no histórico o motivo e a data prevista de retomada.', espera: [], motivo: '' },
+    'Cancelada': { fase: 'encerrada', agora: 'OS cancelada.', espera: [], motivo: '' },
+  };
+
+  // "Checklist final" do PPT de Checklist de Ativação, na ordem do modelo do Drive.
+  const PERGUNTAS_FINAIS = [
+    ['hike', 'O Hike está na etapa correta?'],
+    ['taxonomia', 'A taxonomia da jornada está correta?'],
+    ['descricao', 'A descrição da jornada está preenchida?'],
+    ['atividades', 'A jornada possui 200 atividades ou menos?'],
+    ['optin', 'Há validação de opt-in para todos os canais utilizados no fluxo?'],
+    ['fimsemana', 'Existe bloqueio para impedir o disparo das comunicações nos fins de semana?'],
+    ['custom', 'Os campos das Custom Activities estão preenchidos corretamente?'],
+    ['exit', 'Há Exit Criteria ou Goal configurados?'],
+    ['entry', 'O Contact Entry está configurado corretamente?'],
+    ['testes', 'Os testes foram recebidos e as comunicações estão de acordo com o layout? Os CTAs estão funcionando e direcionando corretamente?'],
+  ];
+  const AVISO_EVIDENCIAS = 'A versão oficial da jornada deve ser um draft gerado a partir da versão de teste. Os testes não devem se limitar às comunicações: é obrigatório validar se o comportamento do fluxo está de acordo com o esperado, possibilitando a identificação e a correção de eventuais erros de configuração. Para agilizar os testes, configure os waits como D0 ou em minutos.';
+
+  global.JKConteudo = { CANAIS, ETAPAS, ETAPAS_ENCERRADAS, GRUPOS_BRIEFING, CHECKLIST, CHECKLIST_CANAL, COPY, REGRA_LINK, TIPOS_CANAL, TIPO_PADRAO, GUIA, EINSTEIN, TRECHOS, VARIAVEIS_SISTEMA, LINKS, GUIA_ETAPA, PERGUNTAS_FINAIS, AVISO_EVIDENCIAS };
 })(window);
